@@ -27,7 +27,12 @@ class EditorialTest(unittest.TestCase):
         self.addCleanup(override.stop)
 
     def command(self, *args):
-        return cli.execute(cli.parser().parse_args(args))
+        # Archived projects retain their original rendering contracts.
+        parsed = cli.parser().parse_args(args)
+        if parsed.cmd == "new":
+            parsed.profile = "editorial"
+            return cli.create(parsed)
+        return cli.project_command(parsed, self.folder / parsed.id)
 
     def new(self, text, *args):
         path = self.folder / "input.txt"
@@ -282,19 +287,11 @@ class EditorialTest(unittest.TestCase):
     def test_web(self):
         for role in ("motion_board", "motion_concept", "motion_edit"):
             self.assertIn("Namo Editorial", web_app.prompt_data(role)["effective"])
-        new = web_app.create_project(
-            {
-                "mode": "script",
-                "language": "ru-RU",
-                "fps": 24,
-                "profile": "editorial",
-                "planner": "local",
-                "content": "Расходы: Кофе 200 ₽; Печенье 50 ₽.",
-                "soundtrack": "silent",
-                "review": True,
-            }
-        )
-        pid = new["id"]
+        text = "Расходы: Кофе 200 ₽; Печенье 50 ₽."
+        with self.assertRaisesRegex(ValueError, "голосом"):
+            web_app.create_project(dict(mode="script", language="ru-RU", fps=24,
+                                        planner="local", content=text, soundtrack="silent"))
+        pid = self.new(text, "--review", "script")
         self.assertEqual(self.command("run", pid)["status"], "awaiting_approval")
         self.command("approve", pid, "script")
         state = self.command("run", pid, "--to", "edit")

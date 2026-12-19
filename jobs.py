@@ -11,6 +11,7 @@ from filelock import FileLock
 
 from pipeline import Production
 from tools.editorial import Editorial
+from tools.narrated import Narrated
 from studio import CFG, ROOT, STYLE, prompt_path, read, save
 
 STAGES = ("script", "concept", "sound", "voice", "board", "edit", "render")
@@ -59,9 +60,10 @@ class Job:
         self.root = root
         self.state = read(root / "state.json")
         self.brief = self.state["brief"]
-        self.editorial = self.brief.get("profile") == "editorial"
-        self.production = Editorial if self.editorial else Production
-        self.graph = dependencies(self.brief["mode"], self.editorial)
+        self.narrated = self.brief.get("profile") == "studio"
+        self.editorial = self.narrated or self.brief.get("profile") == "editorial"
+        self.production = Narrated if self.narrated else Editorial if self.editorial else Production
+        self.graph = dependencies(self.brief["mode"], self.editorial and not self.narrated)
         self.mutex = threading.RLock()
 
     def commit(self):
@@ -136,6 +138,16 @@ class Job:
                 identity.extend([self.brief.get("take", 0), self.brief.get("theme")])
                 files += [ROOT/"tools/direction.py", ROOT/"tools/score.py", *sorted(self.root.glob("photo-*.png"))]
             uses_model = uses_model and self.brief["planner"] == "foundry"
+        if self.narrated:
+            if stage == "board":
+                from tools.narrated import spoken_beats, validate_titles
+                code.extend([source(spoken_beats), source(validate_titles)])
+            if stage == "edit":
+                from tools.narrated import clean_copy
+                code.append(source(clean_copy))
+            if stage == "render":
+                files.append(ROOT / "tools/soundtrack.py")
+                identity.extend([self.brief.get("title_overrides"), CFG["render"].get("music_below_voice_db")])
         if uses_model:
             cfg = {**CFG["foundry"], **CFG["foundry"]["roles"].get(stage, {})}
             identity.extend([cfg.get("deployment") or ENV.get(cfg["deployment_env"]), ENV.get(cfg["base_url_env"])])

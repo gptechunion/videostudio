@@ -2,6 +2,8 @@
 import argparse
 import base64
 import hashlib
+import io
+from functools import lru_cache
 import json
 import mimetypes
 import os
@@ -38,6 +40,15 @@ PROVIDER_FIELDS = ("base_url", "deployment", "region", "foundry_key", "speech_ke
 CONFIG_LOCK = threading.RLock()
 MAX_REQUEST = 48 * 1024 * 1024
 ID = r"[a-f0-9]{32}"
+
+
+@lru_cache(maxsize=1)
+def music_sample():
+    from tools.soundtrack import RATE, bed, write_audio
+    samples = bed(9 * RATE, lambda: None)
+    stream = io.BytesIO()
+    write_audio(stream, samples * .18)
+    return stream.getvalue()
 
 
 def fresh_config():
@@ -220,6 +231,7 @@ def project_data(server, root):
         plan = read(Path(files["plan.json"]))
         project["scenes"] = [s["id"] for s in plan["scenes"]]
         project["direction"] = plan.get("direction", {})
+        project["timeline"] = [{"id":r["id"], "start":round(r["startFrame"]/plan["fps"],3)} for r in plan["scenes"]]
         project["seconds"] = round(plan["durationFrames"]/plan["fps"],1)
         overrides = project["brief"].get("title_overrides", {})
         project["scene_titles"] = {s["id"]: overrides.get(s["id"], s["title"]) for s in plan["scenes"]}
@@ -239,23 +251,18 @@ def create_project(data):
         args.extend(["--review", "script"])
     content = strings(data, "content")
     with tempfile.TemporaryDirectory() as folder:
-        if data.get("profile") == "editorial":
-            planner = strings(data,"planner")
-            soundtrack = strings(data,"soundtrack")
-            if planner not in ("local","foundry") or soundtrack not in ("music","silent"):
-                raise ValueError("Выберите способ монтажа и звук")
-            args.extend(["--profile=editorial", "--planner="+planner, "--soundtrack="+soundtrack,
-                         "--cta="+strings(data,"cta")])
-            photos = data.get("photos",[])
-            if not isinstance(photos,list) or len(photos)>6:
-                raise ValueError("До 6 фотографий")
-            for i, photo in enumerate(photos):
-                if not isinstance(photo,dict):
-                    raise ValueError("Неизвестный формат фото")
-                label = re.sub(r"[^а-яА-ЯёЁa-zA-Z0-9_-]","_",Path(strings(photo,"name")).stem)[:45]
-                image = Path(folder) / f"{i+1}-{label}.png"
-                image.write_bytes(base64.b64decode(strings(photo,"content"),validate=True))
-                args.append("--photo="+str(image))
+        if data.get("planner") == "local" or data.get("soundtrack") == "silent":
+            raise ValueError("Обновите страницу. Все новые видео создаются с голосом и музыкой.")
+        photos = data.get("photos", [])
+        if not isinstance(photos, list) or len(photos) > 6:
+            raise ValueError("До 6 фотографий")
+        for i, photo in enumerate(photos):
+            if not isinstance(photo, dict):
+                raise ValueError("Неизвестный формат фото")
+            label = re.sub(r"[^а-яА-ЯёЁa-zA-Z0-9_-]", "_", strings(photo,"name"))[:45]
+            image = Path(folder) / f"{i+1}-{label}.png"
+            image.write_bytes(base64.b64decode(strings(photo,"content"), validate=True))
+            args.append("--photo="+str(image))
         if mode == "topic":
             return cli(*args, f"--topic={content}")
         path = Path(folder) / mode
@@ -360,9 +367,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self, path):
         static = {"/": "index.html", "/app.js": "app.js", "/styles.css": "styles.css"}
+        if path == "/music.wav":
+            body = music_sample()
+            self.headers_for(200, "audio/wav", len(body))
+            self.wfile.write(body)
+            return
         if path in static:
             return self.file(WEB / static[path])
-        if match := re.fullmatch(r"/fonts/(inter-(?:latin|cyrillic)-(?:400|700)-normal\.woff2)", path):
+        if match := re.fullmatch(r"/fonts/(inter-(?:latin|cyrillic)-(?:400|500|600|700|900)-normal\.woff2)", path):
             return self.file(ROOT / "renderer/node_modules/@fontsource/inter/files" / match[1])
         if match := re.fullmatch(r"/api/examples/(battery|combo|energy|coffee)", path):
             example = ROOT / "examples" / (match[1] + ".txt")
@@ -372,7 +384,12 @@ class Handler(BaseHTTPRequestHandler):
             for entry in sorted(PROJECTS.glob("*/state.json"), key=lambda p: p.stat().st_mtime, reverse=True):
                 if re.fullmatch(ID, entry.parent.name):
                     p = project_data(self.server, entry.parent)
-                    items.append({key: p[key] for key in ("id", "brief", "status", "active")})
+                    brief = p["brief"]
+                    title = brief.get("title") or brief.get("topic") or p["script"] or "Моя озвучка"
+                    title = re.sub(r"^Сценарий\s+«([^»]+)».*", r"\1", title, flags=re.S|re.I)
+                    items.append({"id":p["id"], "title":" ".join(title.split())[:82], "status":p["status"],
+                        "seconds":p.get("seconds"), "profile":brief.get("profile"), "updated":int(entry.stat().st_mtime),
+                        "cover":"cover.jpg" in p["artifacts"], "version":p.get("done",{}).get("render",{}).get("version")})
             return self.json(items)
         if path == "/api/settings":
             with CONFIG_LOCK:
@@ -418,19 +435,16 @@ class Handler(BaseHTTPRequestHandler):
                 orchestrator.CFG.update(fresh_config())
                 if data.get("autostart"):
                     config = settings()
-                    classic = data.get("profile") != "editorial"
-                    if classic or data.get("planner") == "foundry":
-                        missing = [k for k in ("concept","board","edit")
-                                   if not config["ready"][k]]
-                        if data.get("mode") == "topic" and not config["ready"]["script"]:
-                            missing.append("script")
-                        if classic and data.get("mode") in ("script","topic") and not config["ready"]["sound"]:
-                            missing.append("sound")
-                        if missing:
-                            raise ValueError("Заполните настройки Foundry для ролей " + ", ".join(missing) +
-                                             ". Без ключей доступен локальный монтаж готового сценария.")
-                        if classic and not (config["speech_configured"] and config["region"]):
-                            raise ValueError("Заполните регион и ключ Azure Speech в настройках.")
+                    required = ["concept", "board", "edit"]
+                    if data.get("mode") == "topic":
+                        required.append("script")
+                    if data.get("mode") in ("script", "topic"):
+                        required.append("sound")
+                    missing = [k for k in required if not config["ready"][k]]
+                    if missing:
+                        raise ValueError("Проверьте настройки Azure Foundry для ролей " + ", ".join(missing))
+                    if not (config["speech_configured"] and config["region"]):
+                        raise ValueError("Заполните регион и ключ Azure Speech в настройках.")
                 result = create_project(data)
                 if data.get("autostart"):
                     start_worker(self.server, project_root(result["id"]), "run", result["id"])
@@ -460,6 +474,8 @@ class Handler(BaseHTTPRequestHandler):
         stage = strings(data, "stage") or "render"
         if stage not in STAGES:
             raise ValueError("Неизвестный этап")
+        if action not in ("export", "cancel") and orchestrator.status(root)["brief"].get("profile") != "studio":
+            raise ValueError("Это архивный монтаж. Создайте новый ролик по его сценарию.")
         if action == "run":
             resume = ["--resume"] if data.get("resume") else []
             start_worker(self.server, root, "run", pid, "--to", stage, *resume)
@@ -493,9 +509,27 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Локальная панель VideoStudio")
     parser.add_argument("--open",action="store_true",help="Открыть панель в браузере")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=8766)
     args = parser.parse_args()
-    server = StudioServer(args.port)
+    try:
+        server = StudioServer(args.port)
+    except OSError:
+        if not args.open:
+            raise
+        # A second click on the launcher should reopen the running studio.
+        import http.client
+        import webbrowser
+        connection = http.client.HTTPConnection("127.0.0.1", args.port, timeout=2)
+        try:
+            connection.request("GET", "/api/prompts")
+            response = connection.getresponse()
+            if response.status != 200 or not any(
+                    role.get("stage") == "motion_board" for role in json.loads(response.read(8192))):
+                raise
+        finally:
+            connection.close()
+        webbrowser.open(f"http://127.0.0.1:{args.port}/")
+        sys.exit(0)
     if args.open:
         import webbrowser
         threading.Timer(.4, webbrowser.open, args=(f"http://127.0.0.1:{server.server_port}/",)).start()

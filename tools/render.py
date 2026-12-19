@@ -94,6 +94,20 @@ def check_circle(image, spec):
         raise ValueError("Лишняя деталь снаружи круга")
 
 
+def check_title_zone(image):
+    """Measure ink in the dedicated title band of a centered narrated frame."""
+    import numpy as np
+    pixels = np.asarray(image.crop((0, 230, image.width, 600)).convert("L"))
+    y, x = np.where(pixels < 55)
+    if x.size < 50:
+        raise ValueError("Не виден заголовок")
+    margin = min(int(x.min()), image.width - 1 - int(x.max()))
+    shift = abs(int(x.min()) + int(x.max()) + 1 - image.width) / 2
+    if margin < 71 or shift > 26:
+        raise ValueError(f"Проверьте поля заголовка и центрирование ({margin}px, {shift}px)")
+    return {"margin": margin, "centerOffset": shift}
+
+
 def contact_sheet(plan, dest, cancelled):
     """Seek to the settled entrance, reading phase and exit before the next transition."""
     import io
@@ -120,6 +134,11 @@ def contact_sheet(plan, dest, cancelled):
             with Image.open(io.BytesIO(subprocess.check_output(cmd,timeout=60))) as image:
                 image.load()
                 entry = {"id":scene["id"], "frame":frame, "phase":["enter","read","hold"][j]}
+                if plan.get("narrated") and j == 1:
+                    try:
+                        entry["heading"] = check_title_zone(image)
+                    except ValueError as exc:
+                        issues.append(f"{scene['id']} ({frame}) {exc}")
                 if scene.get("layout") == "question":
                     try:
                         check_circle(image, scene["circle"])

@@ -1,0 +1,189 @@
+"""Centered Editorial cuts anchored to Azure word boundaries."""
+import math
+import re
+import shutil
+from difflib import SequenceMatcher
+
+from jsonschema import ValidationError
+from tools.headings import stems
+
+from studio import read, save
+from tools.audio_analysis import captions, plain
+from tools.editorial import Editorial, NUMBER, beats, chart, verify
+from tools.render import render
+from tools.soundtrack import mix_score
+
+
+def letters(text):
+    return re.sub(r"[^\w]", "", plain(text).casefold().replace("ё", "е"))
+
+
+def spoken_beats(text, audio, fps):
+    """Anchor to the next matching spoken word, allowing normalized numbers and split words."""
+    parts = beats(plain(text))
+    words = audio["words"]
+    if audio["seconds"] > 180:
+        raise ValueError("Дорожка длиннее трёх минут. Разделите текст на выпуски.")
+    # Align characters so that the punctuation, currency and hyphenation of the source can differ.
+    source = "".join(letters(p["source"]) for p in parts)
+    spoken = "".join(letters(w["text"]) for w in words)
+    if not source or not spoken:
+        raise ValueError("В сценарии или в голосе нет слов")
+    owner = [i for i, w in enumerate(words) for _ in letters(w["text"])]
+    matches = SequenceMatcher(None, source, spoken, autojunk=False).get_matching_blocks()
+    if sum(m.size for m in matches) < .65 * len(source):
+        raise ValueError("Не удалось сопоставить слова с дорожкой. Проверьте произношение и текст.")
+    anchors = {m.a + j: owner[m.b + j] for m in matches for j in range(m.size)}
+    cuts, pos = [], 0
+    total = math.ceil(audio["seconds"] * fps)
+    for part in parts:
+        end = pos + len(letters(part["source"]))
+        idx = next((anchors[j] for j in range(pos, end) if j in anchors), None)
+        start = round(words[idx]["start"] * fps) if idx is not None and cuts else 0
+        # A short sentence isn't a separate slide. Keep its words with the neighbouring idea.
+        if cuts and (idx is None or start - cuts[-1]["startFrame"] < 1.65 * fps or total - start < 1.65 * fps):
+            cuts[-1]["source"] += " " + part["source"]
+        else:
+            cuts.append(dict(id=f"s{len(cuts)+1:02}", source=part["source"], startFrame=start))
+        pos = end
+    for i in range(len(cuts)-2, -1, -1):
+        if (cuts[i+1]["startFrame"]-cuts[i]["startFrame"] < 2*fps
+                and not NUMBER.search(cuts[i]["source"]) and "?" not in cuts[i]["source"]):
+            cuts[i+1]["startFrame"] = cuts[i]["startFrame"]
+            cuts[i+1]["source"] = cuts[i]["source"] + " " + cuts[i+1]["source"]
+            cuts.pop(i)
+    for i, row in enumerate(cuts):
+        row["id"] = f"s{i+1:02}"
+        row["endFrame"] = cuts[i + 1]["startFrame"] if i + 1 < len(cuts) else total
+    return cuts
+
+
+def clean_copy(scene):
+    """One copy of each amount. Charts own their labels and a stat owns its number."""
+    title, detail = scene["title"], scene["detail"]
+    layout = scene["layout"]
+    if layout in ("bars", "receipt", "stat"):
+        def strip_amounts(s):
+            return " ".join(NUMBER.sub("", s).strip(" .,;:—–-").split())
+        if layout == "stat":
+            # Do not leave holes inside a sentence or silently drop the qualification.
+            value = scene["numbers"][0]
+            for field in (title, detail):
+                if value in field and field.split(value, 1)[1].strip(" .!?"):
+                    scene["layout"] = "focus"
+                    return
+            title, detail = strip_amounts(title), strip_amounts(detail)
+            if not title:
+                title, detail = detail, ""
+        else:
+            if NUMBER.search(title):
+                scene["layout"] = "focus"
+                return
+            if NUMBER.search(detail):
+                detail = ""
+    if letters(title) == letters(detail):
+        detail = ""
+    if title:
+        scene.update(title=title, detail=detail)
+    else:
+        scene["layout"] = "focus"
+
+
+def validate_titles(result, rows):
+    if [x["id"] for x in result["scenes"]] != [r["id"] for r in rows]:
+        raise ValidationError("Верни ровно эти сцены в порядке " + ", ".join(r["id"] for r in rows))
+    for item, row in zip(result["scenes"], rows):
+        title, detail = (plain(" ".join(item[k].replace("*","").split())) for k in ("title", "detail"))
+        nums = NUMBER.findall(row["source"])
+        if len(nums) == 1 and NUMBER.findall(title) == NUMBER.findall(detail) == nums:
+            # Some models repeat the same amount in both fields.
+            title = re.sub(r"(?:^| )(?:от|до|за|на|из|в|по)$", "", NUMBER.sub("", title).strip(" .,:—-"), flags=re.I)
+        if len(nums) == 1 and re.search(r"при покупке от .+ в подарок", row["source"], re.I):
+            title, detail = "Подарок", "При покупке от " + nums[0]
+        if not title or len(title.split()) > 6 or title.casefold() in {"пример","итог","предложение","хук","сценарий"}:
+            raise ValidationError(f"{row['id']} Назови предмет коротко, до шести слов")
+        item.update(title=title, detail=detail)
+    return verify(result, rows, "board", 0)
+
+
+class Narrated(Editorial):
+    def board(self, dest):
+        audio = read(self.file("voice", "audio_analysis.json"))
+        script = read(self.file("script", "script.json"))["text"]
+        rows = spoken_beats(script, audio, self.brief["fps"])
+        concept = read(self.file("concept", "visual_concept.json"))
+        decisions = []
+        for i in range(0, len(rows), 6):
+            batch = rows[i:i+6]
+            decisions.extend(self.model("board", profile="motion_board", scenes=batch, prior=decisions[-2:],
+                check=lambda result: validate_titles(result, batch), trace=dest / f"part-{i//6+1}",
+                approach=concept["approach"], language=self.brief["language"],
+                constraints="Только переданные scenes с этими id. Без дополнительных сцен. Не копируй реплики в detail. "
+                            "Не больше 6 слов в detail. Главная мысль в title, одна цифра в конце detail.",
+                direction=self.brief.get("direction"), fps=self.brief["fps"]))
+        for row, decision in zip(rows, decisions):
+            row.update(decision, numbers=NUMBER.findall(row["source"]))
+        save(dest / "storyboard.json", {"scenes": rows, "seconds": audio["seconds"]})
+        words = audio["words"]
+        for a, b in zip(words, words[1:]):
+            if b["start"] > a["start"]:
+                a["end"] = min(a["end"], b["start"])
+        (dest / "captions.srt").write_text(captions(words), encoding="utf8")
+
+    def edit(self, dest):
+        board = read(self.file("board", "storyboard.json"))
+        rows = board["scenes"]
+        revision = self.brief.get("scene_revision")
+        art = {}
+        if revision and revision["board"] == self.inputs["board"].name:
+            art = read(self.root / "versions" / revision["edit"] / "blocks.json")
+            art.pop(revision["scene"])
+        else:
+            revision = None
+        fresh = [s for s in rows if s["id"] not in art]
+        result = self.propose("edit", fresh, dest, direction=self.brief.get("edit_direction")
+                              or self.brief.get("direction"), revision=revision and revision["note"])
+        art.update({v["id"]: v for v in result})
+        save(dest / "blocks.json", art)
+        for scene in rows:
+            scene.update(art[scene["id"]])
+            clean_copy(scene)
+            scene["ratios"] = chart(scene["numbers"]) if scene["layout"] == "bars" else []
+            if scene["layout"] == "question":
+                scene["circle"] = dict(x=540, y=1180, radius=308, stroke=24)
+            if scene["layout"] in ("bars", "receipt"):
+                scene["detail"] = ""
+        save(dest / "plan.json", dict(profile="editorial", narrated=True, soundtrack="music",
+             fps=self.brief["fps"], scenes=rows, durationFrames=rows[-1]["endFrame"],
+             timingQuality="measured", audioSeconds=board["seconds"]))
+
+    def render(self, dest):
+        plan = read(self.file("edit", "plan.json"))
+        for i, row in enumerate(plan["scenes"]):
+            override = self.brief.get("title_overrides", {}).get(row["id"])
+            if override:
+                row["title"] = override
+            # Keep supporting copy only when it adds information. The complete narration
+            # remains in the WAV and SRT, including the words removed from the graphic.
+            detail = row["detail"]
+            if not row["numbers"] and not re.search(r"подпиш|не |без ", detail, re.I):
+                common = stems(detail) & stems(row["title"])
+                if len(common) >= 2 or len(detail.split()) > 7 or letters(detail) == letters(row["source"]):
+                    row["detail"] = ""
+            if row["layout"] == "stat" and detail.casefold() in ("теперь", "итого", "всего"):
+                row["detail"] = ""
+            if not row["photo"] and row["layout"] == "focus" and row["numbers"] == NUMBER.findall(detail) and len(row["numbers"]) == 1:
+                if detail.rstrip(" .!").endswith(row["numbers"][0]):
+                    row["layout"] = "stat"
+                    row["detail"] = detail.rsplit(row["numbers"][0], 1)[0].strip()
+            if "нулевой цены" in row["source"].casefold() and row["icon"] in ("bolt", "question", "target"):
+                row["icon"] = "tag"
+            if (i and row["icon"] == plan["scenes"][i-1]["icon"] == "gift"
+                    and re.search("продаж|выручк", row["source"], re.I)):
+                row["icon"] = "growth"
+            row["accent"] = ["#ff368b", "#b6ef43", "#ff8a00"][(i + self.brief.get("take", 0)) % 3]
+        for i in range(1, len(self.brief["photos"]) + 1):
+            shutil.copyfile(self.root / f"photo-{i}.png", dest / f"photo-{i}.png")
+        save(dest / "plan.json", plan)
+        mix_score(plan, self.file("voice", "voiceover.wav"), dest, self.cancelled)
+        render(plan, dest / "score.wav", dest, self.cancelled)

@@ -24,14 +24,18 @@ def create(args):
     fps = args.fps if args.fps is not None else TOKENS["canvas"]["draftFps" if args.draft else "finalFps"]
     if not 1 <= fps <= 240:
         raise ValueError("FPS вне диапазона 1–240")
+    narrated = args.profile == "studio"
     editorial = args.profile == "editorial"
     if editorial and (mode not in ("topic","script") or (mode == "topic" and args.planner == "local")):
         raise ValueError("Для темы выберите Foundry. Для WAV или SSML выберите озвучку.")
-    if editorial and args.fps is None:
+    if (editorial or narrated) and args.fps is None:
         fps = 24
     if not set(args.review) <= set(dependencies(mode, editorial)):
         raise ValueError("Выбран пропущенный этап согласования")
     brief = {"mode": mode, "language": args.language, "fps": fps, "review": args.review}
+    if narrated:
+        brief.update(profile="studio", planner="foundry", soundtrack="music",
+                     photos=[Path(p).stem[:60] for p in args.photo])
     if editorial:
         if len(args.cta.strip()) > 48:
             raise ValueError("Финальный призыв до 48 знаков")
@@ -52,7 +56,7 @@ def create(args):
         brief["input"] = "input" + {"script": ".txt", "ssml": ".ssml", "audio": ".wav"}[mode]
     root = PROJECTS / uuid.uuid4().hex
     root.mkdir(parents=True)
-    if editorial and args.photo:
+    if (editorial or narrated) and args.photo:
         from tools.editorial import copy_photos
         try:
             copy_photos(args.photo, root)
@@ -115,6 +119,11 @@ def export(root):
 
 def execute(args):
     if args.cmd == "new":
+        if args.planner != "foundry" or args.soundtrack != "music":
+            raise ValueError("Новые ролики используют Foundry, голос и музыку. Уберите параметры local и silent.")
+        if args.cta:
+            raise ValueError("Включите финальную фразу в текст для озвучки.")
+        args.profile = "studio"
         return create(args)
     if args.cmd == "list":
         return [{"id": p.parent.name, "status": status(p.parent)["status"]} for p in sorted(PROJECTS.glob("*/state.json"))]
@@ -131,6 +140,12 @@ def execute(args):
     root = PROJECTS / args.id
     if not (root / "state.json").is_file():
         raise ValueError("Проект не найден")
+    if args.cmd not in ("status", "export", "cancel") and read(root / "state.json")["brief"].get("profile") != "studio":
+        raise ValueError("Архивный проект. Создайте новую версию по его тексту или озвучке.")
+    return project_command(args, root)
+
+
+def project_command(args, root):
     if args.cmd == "status":
         return status(root)
     if args.cmd == "cancel":
@@ -169,7 +184,7 @@ def execute(args):
             invalidate(state, "script", job.graph)
             job.commit()
         elif args.cmd == "title":
-            if job.editorial or "edit" not in state["done"]:
+            if (job.editorial and not job.narrated) or "edit" not in state["done"]:
                 raise ValueError("Для правки заголовка нужен готовый монтаж Namo с озвучкой")
             version = state["done"]["edit"]["version"]
             plan = read(root / "versions" / version / "plan.json")
@@ -186,9 +201,16 @@ def execute(args):
                     raise ValueError("Заголовок до 5 слов и 44 знаков, без чисел и валют")
                 if "*" in title and not re.fullmatch(r"[^*]*\*[^*\s]+(?: [^*\s]+)?\*[^*]*", title):
                     raise ValueError("Выделите одно или два соседних слова парой звёздочек")
+                if job.narrated:
+                    from tools.editorial import NUMBER
+                    row = next(s for s in plan["scenes"] if s["id"] == args.scene)
+                    if NUMBER.search(row["title"]):
+                        raise ValueError("Заголовок с числом связан со сценарием. Измените сценарий.")
                 job.brief.setdefault("title_overrides", {})[args.scene] = title
             else:
                 job.brief.get("title_overrides", {}).pop(args.scene, None)
+            state.pop("takes", None)
+            state.pop("takes_edit", None)
             invalidate(state, "render", job.graph)
             job.commit()
         elif args.cmd == "scene":
@@ -240,7 +262,7 @@ def parser():
     for name in ("topic", "script", "ssml", "audio"):
         inp.add_argument("--" + name)
     new.add_argument("--language", default=CFG["language"])
-    new.add_argument("--profile", choices=["classic","editorial"], default="classic")
+    new.add_argument("--profile", choices=["studio","classic","editorial"], default="studio")
     new.add_argument("--planner", choices=["local","foundry"], default="foundry")
     new.add_argument("--soundtrack", choices=["music","silent"], default="music")
     new.add_argument("--photo", action="append", default=[])

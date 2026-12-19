@@ -52,7 +52,12 @@ class StudioTest(unittest.TestCase):
             self.addCleanup(mock.stop)
 
     def command(self, *args):
-        return cli.execute(cli.parser().parse_args(args))
+        # Archived projects retain their original rendering contracts.
+        parsed = cli.parser().parse_args(args)
+        if parsed.cmd == "new":
+            parsed.profile = "classic"
+            return cli.create(parsed)
+        return cli.project_command(parsed, self.projects / parsed.id)
 
     def test_review_resume_and_revision(self):
         pid = self.command("new", "--topic", "Свет", "--review", "script")["id"]

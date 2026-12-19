@@ -14,13 +14,13 @@ const statusNames = {
   done: "Готово", pending: "Ожидает",
 };
 const inputNames = {topic: "Тема и бриф", script: "Готовый сценарий", ssml: "Разметка SSML", audio: "Озвучка WAV"};
-const promptOrder = ["script", "concept", "sound", "voice", "board", "edit"];
+const promptOrder = ["script", "motion_concept", "sound", "voice", "motion_board", "motion_edit"];
 let currentView;
-let selectedProject = localStorage.getItem("videostudio-project");
+let selectedProject;
 let project;
 let projectStamp;
 let listStamp;
-let refreshing = false;
+
 let selectedPrompt;
 let providerSettings;
 let reviseAction;
@@ -64,173 +64,253 @@ async function api(path, data) {
   return body;
 }
 
-async function showView() {
-  const view = location.hash.slice(1);
-  currentView = ["projects", "prompts", "settings"].includes(view) ? view : "projects";
-  document.querySelectorAll(".view").forEach((section) => { section.hidden = section.id !== currentView; });
-  document.querySelectorAll("nav a").forEach((link) => {
-    if (link.hash === "#" + currentView) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  });
-  if (currentView === "projects") await refreshProjects();
-  if (currentView === "prompts" && !selectedPrompt) await loadPromptList();
-  if (currentView === "settings" && !providerSettings) await loadSettings();
+const paths = {
+  studio:'M4 5h16v14H4z M10 9l5 3-5 3z',
+  library:'M3 4h7v7H3z M14 4h7v7h-7z M3 15h7v6H3z M14 15h7v6h-7z',
+  sliders:'M3 7h4m4 0h10M3 17h10m4 0h4 M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+  settings:'M9 4l1-2h4l1 2 2 1 2-.3 2 3-1 2v4l1 2-2 3-2-.3-2 1-1 2h-4l-1-2-2-1-2 .3-2-3 1-2v-4l-1-2 2-3 2 .3z M8.5 12a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0',
+  portrait:'M6 3q0-1 2-1h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2z M11 19h2',
+  script:'M5 2h10l4 4v16H5z M14 2v5h5M8.5 11h7m-7 4h5',
+  spark:'M10 5Q11 13 18 14Q11 15 10 22Q9 15 2 14Q9 13 10 5Z M18 1v7M14.5 4.5h7',
+  mic:'M9 5a3 3 0 0 1 6 0v6a3 3 0 1 1-6 0z M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6',
+  wand:'M3 18L16 5l3 3L6 21z M13 8l3 3 M5 4v5M2.5 6.5h5 M19 14v5M16.5 16.5h5',
+  upload:'M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5',
+  photo:'M12 4H5Q3 4 3 6v12q0 2 2 2h14q2 0 2-2v-6 M3 17l6-6 5 5 3-3 4 4 M18 2v7m-3.5-3.5h7 M7 8h.1',
+  wave:'M3 10v4 M7.5 6v12 M12 2v20 M16.5 7v10 M21 9v6',
+  music:'M9 17V5l11-2v12 M9 17a3 3 0 1 1-3-3h3 M20 15a3 3 0 1 1-3-3h3 M9 9l11-2',
+  chevron:'M9 5l7 7-7 7', back:'M15 5l-7 7 7 7', arrow:'M4 12h16m-7-7 7 7-7 7',
+  plus:'M12 4v16M4 12h16', play:'M7 4l12 8-12 8z', pause:'M8 5v14M16 5v14',
+  layers:'M12 2l10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5',
+};
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 24 24');
+  svg.setAttribute('aria-hidden','true');
+  const path=document.createElementNS(svg.namespaceURI,'path');
+  path.setAttribute('d',paths[name]);
+  svg.append(path);
+  svg.classList.add('ico');
+  return svg;
 }
-
-function projectName(p) {
-  return p.brief.topic || p.brief.title || inputNames[p.brief.mode] + " · " + p.id.slice(0, 8);
-}
-
-async function refreshProjects() {
-  if (refreshing) return;
-  refreshing = true;
-  try {
-    const items = await api("/projects");
-    if (currentView !== "projects") return;
-    if (!items.some((p) => p.id === selectedProject)) selectedProject = items[0]?.id;
-    const stamp = JSON.stringify([selectedProject, items]);
-    if (stamp !== listStamp) {
-      listStamp = stamp;
-      $("#project-list").replaceChildren(...items.map((p) => {
-        const select = button("", () => chooseProject(p.id), p.id === selectedProject ? "active" : "");
-        select.append(el("span", {className: "project-label", title: projectName(p)}, projectName(p)), badge(p.status));
-        select.setAttribute("aria-pressed", p.id === selectedProject);
-        return select;
-      }));
-    }
-    if (!selectedProject) {
-      $("#project-content").replaceChildren(el("div", {className: "panel stack"},
-        el("h2", {}, "Пока нет проектов"), caption("Создайте проект из темы, сценария или озвучки.")));
-      return;
-    }
-    const id = selectedProject;
-    const data = await api("/projects/" + id);
-    if (id === selectedProject && currentView === "projects") showProject(data);
-  } finally {
-    refreshing = false;
-  }
-}
-
-async function chooseProject(id) {
-  selectedProject = id;
-  localStorage.setItem("videostudio-project", id);
-  project = null;
-  projectStamp = null;
-  $("#project-content").replaceChildren(caption("Загрузка проекта…"));
-  const data = await api("/projects/" + id);
-  if (selectedProject === id) showProject(data);
-  await refreshProjects();
-}
-
-function artifact(p, name, label = name, preview = false) {
-  return el("a", {href: "/api/projects/" + p.id + "/" + (preview ? "preview/" : "download/") +
-    encodeURIComponent(name) + (p.done.render ? "?v=" + p.done.render.version : "")}, label);
-}
-function showProject(data) {
-  const stamp = JSON.stringify(data);
-  if (stamp === projectStamp) return;
-  projectStamp = stamp;
-  project = data;
-  const busy = data.status === "running" || data.active.length > 0;
-  const stopped = data.cancel_requested || data.status === "cancelled";
-  const select = el("select", {title: "Этап"},
-    ...data.stages.map((stage) => option(stage, stageActions[stage])));
-  select.setAttribute("aria-label", "Этап запуска");
-  select.value = "render";
-  const approvals = data.brief.review.filter((stage) => data.done[stage] &&
-    data.approved[stage] !== data.done[stage].version);
-  const controls = el("div", {className: "toolbar"}, select,
-    button(stopped ? "Продолжить" : "Запустить", () => action("run", {stage: select.value, resume: stopped}), "primary", busy),
-    button("Повторить этап", () => action("rerun", {stage: select.value}), "", busy || stopped),
-    button(data.cancel_requested && busy ? "Останавливается…" : "Остановить", () => action("cancel"), "danger", !busy || data.cancel_requested));
-  const head = el("section", {className: "panel project-head"},
-    el("div", {className: "section-header"},
-      el("div", {}, el("h2", {className: "project-title"}, projectName(data)),
-        el("p", {className: "mono"}, data.id.slice(0, 8) + "  ·  " + data.brief.language + "  ·  " + data.brief.fps + " FPS" + (data.seconds ? "  ·  "+data.seconds+" с" : ""))),
-      badge(data.status)), controls);
-  if (data.error || data.worker_error) head.append(el("p", {className: "error note"}, (data.error || data.worker_error).split("\n")[0]));
-  if (approvals.length) {
-    head.append(el("div", {className: "toolbar"},
-      ...approvals.map((stage) => button("Утвердить и продолжить · " + stageActions[stage], () => action("approve", {stage,continue:true}), "", busy))));
-  }
-  if (busy && data.active.includes("render")) {
-    head.append(caption(data.percent == null ? "Подготовка рендера…" : "Рендер · "+data.percent+"%"));
-    head.append(el("progress",{max:100,value:data.percent}));
-  }
-  if (data.brief.profile === "editorial") head.append(caption("Editorial · " +
-    (data.brief.planner === "local" ? "локально" : "Microsoft Foundry") +
-    (data.brief.soundtrack === "music" ? " · музыка и эффекты" : " · без звука")));
-  const stageList = el("ol", {className: "stage-list"}, ...data.stages.map((stage) => {
-    const status = data.active.includes(stage) ? "running" : approvals.includes(stage) ? "awaiting_approval" : data.done[stage] ? "done" : "pending";
-    return el("li", {className: "stage"}, el("span", {className: "stage-dot " + status}),
-      el("span", {}, stageActions[stage]), el("span", {className: "stage-status"}, statusNames[status]));
+document.querySelectorAll('[data-icon]').forEach(node => node.prepend(icon(node.dataset.icon)));
+let items=[], mode='script', sampleIndex=0;
+const forms=$("#create-form").elements;
+const when = seconds => Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
+const samples=[
+  ['Почему тратим<br>больше?', 'pink', 'M15 42h70v16H15zM21 58v29h58V58M49 42v45M49 41C6 38 22 4 39 21Q47 30 49 41C92 38 76 4 60 21Q51 31 49 41Z'],
+  ['Что в корзине?', 'lime', 'M11 17h13l12 48h42l10-34H30M45 80a5 5 0 1 1-10 0 5 5 0 1 1 10 0M78 80a5 5 0 1 1-10 0 5 5 0 1 1 10 0'],
+  ['Рост выручки','orange','M15 85V57h15v28zM43 85V45h15v40zM71 85V30h15v55z M15 41l24-18 13 4 25-17m-16 0h16v14']
+];
+function sample(index) {
+  sampleIndex=(index+samples.length)%samples.length;
+  const [title,color,drawing]=samples[sampleIndex];
+  const card=el('div',{className:'poster '+color});
+  // Sample artwork is local and independent of the user's script.
+  card.innerHTML='<strong>'+title+'</strong><div><svg viewBox="0 0 100 100"><path d="'+drawing+'"/></svg></div>';
+  $('#sample').replaceChildren(card);
+  $('#dots').replaceChildren(...samples.map((_,i)=>{
+    const dot=button('',()=>sample(i),i===sampleIndex?'chosen':'');
+    dot.ariaLabel='Кадр '+(i+1);return dot;
   }));
-  const work = el("section", {className: "panel stack"}, el("h2", {}, "Этапы"), stageList);
-  if (data.script) {
-    const script = el("details", {open: approvals.includes("script")}, el("summary", {}, "Сценарий"),
-      el("pre", {className: "script-preview"}, data.script));
-    if (["topic", "script"].includes(data.brief.mode)) {
-      script.append(button("Изменить сценарий", () => revise("set-script"), "", busy));
-    }
-    work.append(script);
+}
+sample(0);
+$('#back').onclick=()=>sample(sampleIndex-1);
+$('#forward').onclick=()=>sample(sampleIndex+1);
+const music=new Audio();
+music.preload='none';
+music.src='/music.wav';
+const listen=$('#listen');
+music.onplaying=()=>{listen.replaceChildren(icon('pause'));listen.setAttribute('aria-label','Пауза');};
+music.onpause=()=>{listen.replaceChildren(icon('play'));listen.setAttribute('aria-label','Послушать музыку');};
+listen.onclick=()=>task(async()=>{if(music.paused) await music.play(); else music.pause();});
+function updateConfig(c) {
+  const ready=c.speech_configured && c.region && Object.values(c.ready).every(Boolean);
+  $('#connection').textContent=ready?'Azure настроен':'Настроить Azure';
+  $('#connection').classList.toggle('connected',Boolean(ready));
+  const name=c.voices[c.default_language].name.split('-').at(-1).replace('Neural','');
+  $('#voice-name').textContent=mode==='audio'?'Из файла':mode==='ssml'?'Из SSML':name==='Dmitry'?'Дмитрий':name;
+}
+async function showView() {
+  const [hash,id]=location.hash.slice(1).split('/');
+  currentView=['projects','prompts','settings','video'].includes(hash)?hash:'studio';
+  music.pause();
+  document.querySelectorAll('.view').forEach(s=>{s.hidden=s.id!==currentView;});
+  document.querySelectorAll('.topbar a').forEach(a=>{
+    if(a.hash==='#'+(currentView==='video'?'projects':currentView)) a.setAttribute('aria-current','page');
+    else a.removeAttribute('aria-current');
+  });
+  $('#project-content video')?.pause();
+  window.scrollTo(0,0);
+  if(currentView==='video'){
+    project=null;
+    selectedProject=id;
+    projectStamp=null;
+    $('#project-content').replaceChildren(caption('Загрузка…'));
+    await refreshProjects();
+  }else if(['studio','projects'].includes(currentView)) await refreshProjects();
+  if(currentView==='prompts' && !selectedPrompt) await loadPromptList();
+  if(!providerSettings) await loadSettings();
+}
+function mediaUrl(p,file) {
+  return '/api/projects/'+p.id+'/preview/'+file+'?v='+(p.version||p.done?.render?.version||'');
+}
+function shortTitle(value){
+  const text=value.replace(/\s+/g,' ').trim();
+  if(text.length<64) return text;
+  const head=text.slice(0,61).replace(/\s+\S*$/,'').replace(/[,.:—–-]+$/,'');
+  return head+'…';
+}
+function gallery(node,rows) {
+  const cards=rows.map(p=>{
+    const card=el('a',{href:'#video/'+p.id,className:'project-card'});
+    const art=el('div',{className:'thumb'});
+    if(p.cover) {
+      const url=mediaUrl(p,'cover.jpg');
+      art.append(el('img',{className:'wash',src:url,alt:''}),el('img',{className:'cover',src:url,alt:''}));
+    } else if(p.version) {
+      art.append(el('video',{preload:'metadata',muted:true,src:mediaUrl(p,'video.mp4')+'#t=0.4'}));
+    } else art.append(icon('studio'));
+    if(p.seconds) art.append(el('span',{className:'duration'},when(p.seconds)));
+    if(p.status!=='complete') art.append(badge(p.status));
+    card.append(art,el('strong',{title:p.title},shortTitle(p.title)),
+      caption(new Date(p.updated*1000).toLocaleDateString('ru',{day:'numeric',month:'long'})+' · '+(p.profile==='studio'?'С голосом и музыкой':'Архив')));
+    return card;
+  });
+  node.replaceChildren(...cards);
+  if(!cards.length) node.append(caption(items.length?'Ничего не найдено':'Здесь появится первое видео.'));
+}
+function drawLibrary(){
+  if(currentView==='studio') gallery($('#recent'),items.slice(0,4));
+  if(currentView==='projects') gallery($('#project-list'),items.filter(p=>p.title.toLowerCase().includes($('#search').value.trim().toLowerCase())));
+}
+$('#search').oninput=drawLibrary;
+async function refreshProjects(){
+  const view=currentView;
+  if(view==='video'){
+    const id=selectedProject;
+    const data=await api('/projects/'+id);
+    if(view===currentView && id===selectedProject) showProject(data);
+    return;
   }
-  if (data.scenes.length && data.brief.planner !== "local") {
-    const edits = el("div", {className: "toolbar"},
-      button("Переделать сцену", () => revise("scene"), "", busy || stopped));
-    if (data.brief.profile !== "editorial") edits.append(
-      button("Изменить заголовок", () => revise("title"), "", busy || stopped));
-    work.append(edits);
+  const list=await api('/projects');
+  if(list.some(p=>p.brief)){
+    const link=el('a',{href:'http://127.0.0.1:8766/',className:'primary'},'Открыть обновлённую студию');
+    $('main').replaceChildren(caption('На этом порту работает старая версия VideoStudio.'),link);
+    return;
   }
-
-  const preview = el("section", {className: "panel stack"}, el("h2", {}, "Предпросмотр"));
-  const video = data.artifacts.includes("video.mp4");
-  const videoUrl = video ? artifact(data, "video.mp4", "", true).getAttribute("href") : "";
-  const previousPlayer = $("#project-content video");
-  const player = video && previousPlayer?.getAttribute("src") === videoUrl ? previousPlayer :
-    video ? el("video", {controls: true, preload: "metadata", playsInline: true, src: videoUrl}) : caption("Видео появится после рендера.");
-  preview.append(el("div", {className: "video-frame"}, player));
-  if (video) {
-    const links = el("div", {className: "artifact-list preview-links"}, artifact(data, "video.mp4", "Скачать MP4"));
-    if (data.artifacts.includes("sources.zip")) links.append(artifact(data, "sources.zip", "Исходники ZIP"));
-    else links.append(button("Собрать ZIP", () => action("export"), "", busy || data.status !== "complete"));
-    if (data.artifacts.includes("cover.jpg")) {
-      links.append(artifact(data,"cover.jpg","Обложка"),artifact(data,"grid.jpg","Лист кадров"));
-      if(data.artifacts.includes("motion.jpg")) links.append(artifact(data,"motion.jpg","Фазы движения"));
-      work.append(el("a",{href:artifact(data,"grid.jpg","",true).href,target:"_blank",rel:"noopener"},
-        el("img",{className:"grid-preview",alt:"Раскадровка",src:artifact(data,"grid.jpg","",true).href})));
-    }
-    preview.append(links);
-    if (data.brief.profile === "editorial" && data.status === "complete") {
-      const current = data.brief.take || 0;
-      const variants = el("div", {className:"toolbar"},
-        button("Ещё вариант", () => action("variant"), "primary", busy));
-      if (data.takes_edit === data.done.edit?.version && Object.keys(data.takes || {}).length > 1) {
-        const choices = el("select", {ariaLabel:"Версия ролика"},
-          ...Object.keys(data.takes).map(n => option(n, "Вариант " + (Number(n) + 1))));
-        choices.value = String(current);
-        choices.onchange = () => task(() => action("variant", {restore:Number(choices.value)}));
-        variants.append(choices);
-      }
-      preview.append(caption("Вариант " + (current + 1) + (data.direction?.name ? " · " + data.direction.name : "")),
-        variants, caption("Меняет композиции, движение и переходы без запросов к моделям. Текст и предыдущая версия сохраняются."));
-    }
+  const stamp=view+JSON.stringify(list);
+  if(listStamp!==stamp){items=list;listStamp=stamp;drawLibrary();}
+}
+function artifact(p,name,label=name,preview=false){
+  return el('a',{href:preview?mediaUrl(p,name):'/api/projects/'+p.id+'/download/'+encodeURIComponent(name)},label);
+}
+function showProject(data){
+  const stamp=JSON.stringify(data);
+  if(stamp===projectStamp)return;
+  projectStamp=stamp;
+  project=data;
+  const busy=data.status==='running'||data.active.length>0;
+  const archive=data.brief.profile!=='studio';
+  const stopped=data.cancel_requested||data.status==='cancelled';
+  const ready=data.status==='complete';
+  const approved=data.brief.review.filter(s=>data.done[s]&&data.approved[s]!==data.done[s].version);
+  const title=data.brief.title||data.brief.topic||data.script||'Моя озвучка';
+  const h=el('header',{className:'page-header'},el('h1',{className:'project-title'},shortTitle(title)),badge(data.status));
+  const main=el('section',{className:'panel stack'});
+  const preview=el('section',{className:'screen'});
+  const hasVideo=data.artifacts.includes('video.mp4');
+  const actions=el('div',{className:'toolbar'});
+  const player=$('#project-content video');
+  let video;
+  if(hasVideo){
+    const src=mediaUrl(data,'video.mp4');
+    video=player?.getAttribute('src')===src?player:el('video',{controls:true,playsInline:true,src,preload:'metadata'});
+    if(data.artifacts.includes('cover.jpg'))video.poster=mediaUrl(data,'cover.jpg');
+    const download=artifact(data,'video.mp4','Скачать MP4');
+    download.className='primary';
+    preview.append(video,download);
+  } else {
+    preview.append(icon('layers'),el('strong',{},data.active.length?data.active.map(k=>stageActions[k]).join(' · '):statusNames[data.status]));
+    if(busy) preview.append(el('progress',{max:100,...(data.percent==null?{}:{value:data.percent})}),caption(data.percent==null?'Идёт подготовка…':data.percent+'%'));
   }
-  const other = data.artifacts.filter((name) => !["video.mp4", "sources.zip","cover.jpg","grid.jpg","motion.jpg"].includes(name));
-  if (other.length) preview.append(el("details", {}, el("summary", {}, "Файлы проекта"),
-    el("div", {className: "artifact-list"}, ...other.map((name) => artifact(data, name)))));
-  $("#project-content").replaceChildren(head, el("div", {className: "project-grid"}, work, preview));
+  if(data.error||data.worker_error) main.append(el('p',{className:'error'},(data.error||data.worker_error).split('\n')[0]));
+  if(!archive) {
+    if(busy) actions.append(button('Остановить',()=>action('cancel'),'danger',stopped));
+    else if(approved.length) approved.forEach(stage=>actions.append(button('Утвердить и продолжить',()=>action('approve',{stage,continue:true}),'primary')));
+    else if(!ready) actions.append(button(stopped?'Продолжить':'Запустить',()=>action('run',{resume:stopped}),'primary'));
+  } else main.append(caption('Архивный проект. Его текст можно перенести в студию и сделать новую версию.'));
+  if(!archive && !ready){
+    main.append(el('h2',{},'Подготовка видео'),el('ol',{className:'stage-list'},...data.stages.map(stage=>{
+      const status=data.active.includes(stage)?'running':approved.includes(stage)?'awaiting_approval':data.done[stage]?'done':'pending';
+      return el('li',{className:'stage'},el('span',{className:'stage-dot '+status}),el('span',{},stageActions[stage]),caption(statusNames[status]));
+    })));
+  }
+  if(data.script){
+    const script=el('details',{open:!ready},el('summary',{},'Сценарий'),el('pre',{className:'script-preview'},data.script));
+    if(!busy&&!archive&&['topic','script'].includes(data.brief.mode))script.append(button('Изменить сценарий',()=>revise('set-script')));
+    main.append(script);
+    if(!busy) actions.append(button('Новая версия по тексту',()=>{
+      chooseMode('script');forms.content.value=data.script;count();location.hash='studio';
+    }));
+  }
+  main.append(actions);
+  if(data.timeline?.length && !archive){
+    main.append(el('h2',{},'Сцены'));
+    const rows=el('div',{className:'timeline'});
+    data.timeline.forEach((s,i)=>{
+      const name=data.scene_titles[s.id];
+      const jump=button('',()=>{if(video){video.pause();video.currentTime=s.start+.42;if(matchMedia('(max-width:790px)').matches)video.scrollIntoView({block:'center'});}},'jump',!video);
+      jump.append(el('span',{},when(s.start)),el('strong',{},name.replaceAll('*','')));
+      const row=el('div',{className:'shot'},jump);
+      if(!busy) row.append(button('Заголовок',()=>revise('title',s.id),'link'),button('Графика',()=>revise('scene',s.id),'link'));
+      rows.append(row);
+    });
+    if(video){
+      const follow=()=>{
+        const index=data.timeline.findLastIndex(s=>s.start<=video.currentTime);
+        const active=rows.children[index];
+        if(!active || active.hasAttribute('aria-current'))return;
+        rows.querySelector('[aria-current]')?.removeAttribute('aria-current');
+        active.setAttribute('aria-current','step');
+        const offset=active.getBoundingClientRect().top-rows.getBoundingClientRect().top;
+        if(!video.paused && (offset<0 || offset+active.offsetHeight>rows.clientHeight)){
+          rows.scrollTop+=offset;
+        }
+      };
+      video.ontimeupdate=follow;
+      follow();
+    }
+    main.append(rows);
+  }
+  if(ready){
+    const files=el('div',{className:'artifact-list'});
+    for(const [key,label] of Object.entries({'grid.jpg':'Лист кадров','motion.jpg':'Движение','captions.srt':'Субтитры','music.wav':'Музыка','voiceover.wav':'Голос','sources.zip':'Исходники ZIP'})){
+      if(data.artifacts.includes(key))files.append(artifact(data,key,label));
+    }
+    if(!data.artifacts.includes('sources.zip'))files.append(button('Собрать ZIP',()=>action('export'),'link',busy));
+    main.append(files);
+    const other=data.artifacts.filter(k=>!['grid.jpg','motion.jpg','captions.srt','music.wav','voiceover.wav','sources.zip','video.mp4'].includes(k));
+    main.append(el('details',{},el('summary',{},'Файлы и проверка'),el('div',{className:'artifact-list'},...other.map(k=>artifact(data,k)))));
+  }
+  if(!archive) {
+    const select=el('select',{ariaLabel:'Этап'},...data.stages.map(s=>option(s,stageActions[s])));
+    select.value='render';
+    main.append(el('details',{},el('summary',{},'Управление этапами'),el('div',{className:'toolbar'},select,
+      button('Повторить этап',()=>action('rerun',{stage:select.value}),'',busy||stopped))));
+  }
+  $('#project-content').replaceChildren(h,el('div',{className:'detail-grid'},main,preview));
 }
 
 async function action(name, fields = {}) {
   const id = selectedProject;
   const data = await api("/projects/" + id + "/actions", {action: name, ...fields});
   if (selectedProject === id) showProject(data);
-  if (name === "export") notice("Исходники собираются. Ссылка появится в проекте.");
+  if (name === "export") notice("Исходники собраны.");
   if (name === "cancel") notice("Отправлена команда остановки.");
   await refreshProjects();
 }
 
-function revise(kind) {
+function revise(kind, sceneId) {
   reviseAction = kind;
   const form = $("#revise-form");
   const scene = kind === "scene";
@@ -241,18 +321,20 @@ function revise(kind) {
   $("#scene-field").hidden = !scene && !title;
   form.elements.scene.replaceChildren(...project.scenes.filter(id=>id!=="cta").map((id) =>
     option(id, id+" · "+project.scene_titles[id].replaceAll("*",""))));
+  if(sceneId)form.elements.scene.value=sceneId;
   form.elements.text.required = !title;
   form.elements.scene.onchange = () => {
     form.elements.text.value = title ? project.scene_titles[form.elements.scene.value] : scene ? "" : project.script;
   };
   form.elements.scene.onchange();
+  $("#revise-error").textContent="";
   $("#revise-dialog").showModal();
 }
 
 async function loadPromptList() {
   const list = await api("/prompts");
   const roles = new Map(list.map((role) => [role.stage, role]));
-  $("#role-list").replaceChildren(...[...promptOrder,"motion_concept","motion_board","motion_edit"].filter((stage) => roles.has(stage)).map((stage) => {
+  $("#role-list").replaceChildren(...promptOrder.filter((stage) => roles.has(stage)).map((stage) => {
     const control = button(stageNames[stage], async () => {
       if (promptDirty() && !window.confirm("Открыть другую роль без сохранения изменений?")) return;
       await loadPrompt(stage);
@@ -311,6 +393,7 @@ function populateVoice(language) {
 }
 function displaySettings(data, language = data.default_language) {
   providerSettings = data;
+  updateConfig(data);
   const form = $("#settings-form");
   for (const key of ["base_url", "deployment", "region"]) form.elements[key].value = data[key];
   for (const key of ["foundry_key", "speech_key"]) form.elements[key].value = "";
@@ -320,34 +403,10 @@ function displaySettings(data, language = data.default_language) {
   form.elements.language.value = language;
   populateVoice(language);
   $("#role-models").replaceChildren(...promptOrder.filter((key) => key !== "voice")
-    .flatMap((key) => [el("dt", {}, stageNames[key]), el("dd", {}, data.roles[key] || "Не задана")]));
+    .flatMap((key) => [el("dt", {}, stageNames[key]), el("dd", {}, data.roles[key.replace('motion_', '')] || "Не задана")]));
 }
 async function loadSettings() { displaySettings(await api("/settings")); }
 
-function createMode() {
-  const form = $("#create-form");
-  const mode = form.elements.mode.value;
-  const audio = mode === "audio";
-  const fields = form.elements;
-  const voiceOnly = audio || mode === "ssml";
-  fields.profile.disabled = voiceOnly;
-  if (voiceOnly) fields.profile.value = "classic";
-  const editorial = fields.profile.value === "editorial";
-  if (mode === "topic") fields.planner.value = "foundry";
-  fields.planner.disabled = mode === "topic";
-  $("#motion-options").hidden = $("#editorial-fields").hidden = !editorial;
-  $("#examples").hidden = mode !== "script";
-  $("#project-hint").textContent = !editorial ? "Нужны Foundry и Azure Speech. Монтаж по времени произнесённых слов." :
-    fields.planner.value === "local" ? "Без ключей. Текст остаётся дословным. Разделите мысли точками или переносами строк." :
-    "Foundry адаптирует текст в титры и выбирает графику. Проверьте цифры и формулировки перед публикацией.";
-  $("#create-error").hidden = true;
-  $("#input-label").textContent = inputNames[mode];
-  $("#create-text-label").hidden = audio;
-  $("#create-wav-label").hidden = !audio;
-  form.elements.content.required = !audio;
-  form.elements.audio.required = audio;
-  form.elements.content.placeholder = mode === "topic" ? "О чём ролик?" : "Вставьте текст";
-}
 function fileBase64(file) {
   if (file.size > 32 * 1024 * 1024) throw new Error("Через панель можно загрузить WAV до 32 МБ.");
   return new Promise((resolve, reject) => {
@@ -371,65 +430,75 @@ function onSubmit(selector, fn) {
     });
   });
 }
-$("[data-open=create]").onclick = () => task(async () => {
-  const config = await api("/settings");
-  const form = $("#create-form");
-  form.reset();
-  form.elements.planner.value = config.ready.concept && config.ready.board && config.ready.edit ? "foundry" : "local";
-  form.elements.language.replaceChildren(...Object.keys(config.voices).map((lang) => option(lang, lang)));
-  form.elements.language.value = config.default_language;
-  createMode();
-  $("#create-dialog").showModal();
-});
-document.querySelectorAll("[data-close]").forEach((control) => {
-  control.onclick = () => control.closest("dialog").close();
-});
-const createFields = $("#create-form").elements;
-for (const field of ["profile","mode","planner"]) createFields[field].onchange = createMode;
-$("#example").onclick = async () => {
-  if (createFields.content.value.trim() && !confirm("Заменить введённый текст примером?")) return;
-  try {
-    const data = await api("/examples/" + $("#example-name").value);
-    createFields.content.value = data.content;
-    $("#create-error").hidden = true;
-  } catch (err) {
-    $("#create-error").hidden = false;
-    $("#create-error").textContent = err.message;
-  }
+const drafts={script:'',topic:'',ssml:''};
+function chooseMode(value){
+  if(mode!=='audio') drafts[mode]=forms.content.value;
+  mode=value;
+  $('#create-error').hidden=true;
+  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===(mode==='ssml'?'script':mode))));
+  $('#input-label').textContent=mode==='script'?'Текст сценария':inputNames[mode];
+  $('#script-editor').hidden=mode==='audio';
+  $('#wav').hidden=mode!=='audio';
+  $('#example').hidden=mode==='audio';
+  forms.content.required=mode!=='audio';
+  forms.audio.required=mode==='audio';
+  forms.content.value=drafts[mode]||'';
+  forms.content.placeholder=mode==='topic'?'О чём будет видео? Расскажите, для кого оно и что важно показать…':'Вставьте готовый сценарий или напишите текст, который прочитает диктор…';
+  if(providerSettings)updateConfig(providerSettings);
+  count();
+}
+function count(){
+  const len=forms.content.value.length;
+  $('#counter').textContent=len+' / 4096';
+  $('#counter').classList.toggle('error',len>4096);
+}
+forms.content.oninput=count;
+document.querySelectorAll('[data-mode]').forEach(node=>node.onclick=()=>chooseMode(node.dataset.mode));
+$('#example').onclick=()=>{
+  if(forms.content.value.trim()&&!confirm('Заменить текст примером?'))return;
+  if(mode==='ssml')chooseMode('script');
+  forms.content.value=mode==='topic'?'Почему бесплатный подарок увеличивает чек? Объясни за 30 секунд на условном примере покупки косметики.':'Почему бесплатный подарок заставляет нас тратить больше?\nВ вашей корзине косметика на $38.\nПри покупке от $50 вы получите набор миниатюр в подарок.\nДо подарка осталось всего $12.\nВы добавляете ещё один продукт за $15.\nТеперь ваш чек составляет $53.\nЭто эффект нулевой цены. Бесплатные вещи кажутся особенно привлекательными.';
+  count();
 };
-
-onSubmit("#create-form", async (form) => {
-  const data = Object.fromEntries(new FormData(form));
-  data.fps = Number(data.fps);
-  data.review = form.elements.review.checked;
-  try {
-  data.profile = form.elements.profile.value;
-  data.planner = form.elements.planner.value;
-  if (data.mode === "audio") data.content = await fileBase64(data.audio);
-  if (data.profile === "editorial") {
-    const images = Array.from(form.elements.images.files);
-    if (images.length > 6 || images.some(f=>f.size>5*1024**2)) throw new Error("Можно добавить до 6 фото размером до 5 МБ каждое.");
-    data.photos = await Promise.all(images.map(async f=>({name:f.name,content:await fileBase64(f)})));
-  }
-  delete data.images;
-  delete data.audio;
-  data.autostart = true;
-  const result = await api("/projects", data);
-  $("#create-dialog").close();
-  await chooseProject(result.id);
-  notice("Проект создан. Студия начала работу.");
-  } catch(err) {
-    if (!$("#create-dialog").open) throw err;
-    $("#create-error").hidden = false;
-    $("#create-error").textContent = err.message;
-    $("#create-error").scrollIntoView({block:"nearest"});
-  }
+$('#import').onchange=()=>task(async()=>{
+  const file=$('#import').files[0];
+  if(!file)return;
+  if(file.size>65536)throw new Error('Выберите текстовый файл до 64 КБ.');
+  const text=await file.text();
+  chooseMode(file.name.toLowerCase().endsWith('.ssml')?'ssml':'script');
+  forms.content.value=text;
+  count();
+  $('#import').value='';
 });
+forms.images.onchange=()=>{
+  const n=forms.images.files.length;
+  $('#photo-count').textContent=n?'Выбрано '+n+' из 6':'до 6 файлов';
+  $('#clear-photos').hidden=!n;
+};
+$('#clear-photos').onclick=()=>{forms.images.value='';forms.images.onchange();};
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+onSubmit('#create-form',async form=>{
+  const error=$('#create-error');
+  error.hidden=true;
+  try{
+    const config=await api('/settings');
+    const content=mode==='audio'?await fileBase64(forms.audio.files[0]):forms.content.value.trim();
+    if(!content || (mode!=='audio' && content.length>4096))throw new Error('Введите от 1 до 4096 знаков.');
+    const images=Array.from(forms.images.files);
+    if(images.length>6||images.some(f=>f.size>5*1024**2))throw new Error('Можно добавить до 6 фото по 5 МБ.');
+    const photos=await Promise.all(images.map(async f=>({name:f.name,content:await fileBase64(f)})));
+    const result=await api('/projects',{mode,content,photos,language:config.default_language,fps:24,review:forms.review.checked,autostart:true});
+    form.reset();drafts.script=drafts.topic=drafts.ssml='';chooseMode('script');forms.images.onchange();
+    location.hash='video/'+result.id;
+  }catch(err){error.hidden=false;error.textContent=err.message;}
+});
+
 onSubmit("#revise-form", async (form) => {
   const value = form.elements.text.value.trim();
   if (!value && reviseAction !== "title") throw new Error("Введите текст.");
   const fields = reviseAction === "set-script" ? {script: value} : {scene: form.elements.scene.value, note: value};
-  await action(reviseAction, fields);
+  try { await action(reviseAction, fields); }
+  catch(err) { $("#revise-error").textContent=err.message; return; }
   $("#revise-dialog").close();
   if (reviseAction === "title") notice("Заголовок сохранён. Для сборки ролика нажмите «Запустить».");
 });
@@ -458,5 +527,8 @@ window.addEventListener("beforeunload", (event) => {
 window.addEventListener("hashchange", () => task(showView));
 task(showView);
 setInterval(() => {
-  if (currentView === "projects" && !document.hidden) refreshProjects().catch(() => {});
+  if(document.hidden)return;
+  const activeVideo=currentView==='video' && (project?.status==='running' || project?.active.length || !project);
+  const activeLibrary=['studio','projects'].includes(currentView) && items.some(p=>p.status==='running');
+  if(activeVideo || activeLibrary) refreshProjects().catch(() => {});
 }, 2000);

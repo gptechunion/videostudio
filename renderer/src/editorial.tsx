@@ -2,6 +2,7 @@ import React from 'react';
 import { AbsoluteFill, Audio, Img, staticFile, useCurrentFrame } from 'remotion';
 import '@fontsource/inter/900.css';
 import { Icon } from './icons';
+import { NarratedMovie } from './narrated';
 
 type Scene = {
   id: string;
@@ -28,6 +29,7 @@ type Scene = {
   timeline?: boolean;
 };
 export type EditorialPlan = {
+  narrated?: boolean;
   profile: 'editorial';
   fps: number;
   soundtrack: string;
@@ -668,6 +670,7 @@ function transition(s: Scene, dt: number) {
 
 export const Editorial: React.FC<{ plan: EditorialPlan }> = ({ plan }) => {
   const f = useCurrentFrame();
+  if (plan.narrated) return <NarratedMovie plan={plan}/>;
   const i = plan.scenes.findIndex((s) => s.endFrame > f);
   const active = plan.scenes[i];
   const boundary = plan.scenes.find((s) => s.startFrame > 0 && Math.abs(s.startFrame - f) < plan.fps * 0.32);

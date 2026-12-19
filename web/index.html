@@ -8,34 +8,62 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <aside class="sidebar">
-    <a class="brand" href="#projects"><span class="brand-icon" aria-hidden="true">▶</span><span>VideoStudio</span></a>
-    <nav aria-label="Навигация">
-      <a href="#projects"><span aria-hidden="true">▤</span> Проекты</a>
-      <a href="#prompts"><span aria-hidden="true">⌘</span> Промпты</a>
-      <a href="#settings"><span aria-hidden="true">⚙</span> Настройки</a>
-    </nav>
-    <div class="local"><span></span> Локальная студия</div>
-  </aside>
-
+  <header class="topbar">
+    <div class="nav-inner">
+      <a href="#studio" class="brand" aria-label="VideoStudio">
+        <svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true"><path d="M3 10Q3 3 10 5L29 14Q36 18 30 23L11 35Q3 39 3 31Z" fill="#b399ff"/><path d="M11 7Q11 0 18 4L36 15Q42 20 35 24L17 35Q11 38 11 31Z" fill="#693df5"/><path d="M17 13 28 20 17 27Z" fill="white"/></svg>
+        VideoStudio</a>
+      <nav aria-label="Разделы"><a href="#studio" data-icon="studio">Студия</a><a href="#projects" data-icon="library">Мои видео</a><a href="#prompts" data-icon="sliders">Промпты</a></nav>
+      <div class="top-actions"><a href="#settings" id="connection">Azure</a><a href="#settings" class="icon-only" title="Настройки" aria-label="Настройки" data-icon="settings"></a></div>
+    </div>
+  </header>
   <main>
-    <section id="projects" class="view">
-      <header class="page-header">
-        <div><h1>Проекты</h1><p>Создание и монтаж видео</p></div>
-        <button class="primary" data-open="create">＋ Новый проект</button>
-      </header>
-      <details class="guide panel"><summary>Как собрать первый ролик</summary>
-        <ol>
-          <li>Нажмите «Новый проект». Вставьте сценарий или выберите «Тема и бриф» для сценариста Foundry.</li>
-          <li>Для ролика без диктора выберите Editorial. На компьютере без ключей работает локальный монтаж готового текста. Одна короткая фраза на строке даёт одну сцену.</li>
-          <li>Для смыслового монтажа введите адрес ресурса и ключ в <a href="#settings">настройках Foundry</a>. Проверьте модели по ролям. Для озвучки или распознавания WAV также укажите регион и ключ Speech. Облачные вызовы оплачиваются в Azure.</li>
-          <li>Нажмите «Создать ролик». При включённом согласовании проверьте текст и нажмите «Утвердить». После рендера скачайте MP4. В Editorial дополнительно появятся обложка и лист кадров.</li>
-        </ol>
-        <p>Если задача прервалась, выберите проект и нажмите «Запустить». Студия продолжит с сохранённых этапов. После правки сценария снова запустите проект.</p>
-      </details>
-      <div id="project-list" class="project-list" aria-label="Список проектов"></div>
-      <div id="project-content"></div>
+    <section id="studio" class="view">
+      <header class="page-header"><h1>Создать видео</h1><span class="format" data-icon="portrait">9:16 <i></i> 1080 × 1920</span></header>
+      <div class="desk">
+        <form id="create-form" class="creator panel">
+          <div class="modes" role="group" aria-label="Исходный материал">
+            <button type="button" data-mode="script" data-icon="script" aria-pressed="true">Сценарий</button>
+            <button type="button" data-mode="topic" data-icon="spark">Тема</button>
+            <button type="button" data-mode="audio" data-icon="mic">Моя озвучка</button>
+          </div>
+          <div class="writing">
+            <div class="section-header"><label for="content" id="input-label">Текст сценария</label>
+              <button type="button" id="example" class="link" data-icon="wand">Вставить пример</button></div>
+            <div id="script-editor" class="paper">
+              <textarea id="content" name="content" maxlength="4096" placeholder="Вставьте готовый сценарий или напишите текст, который прочитает диктор…" required></textarea>
+              <div class="paper-tools"><label class="attach" data-icon="upload">Загрузить файл<input id="import" type="file" accept=".txt,.md,.ssml" class="sr-only"></label><span id="counter">0 / 4096</span></div>
+            </div>
+            <label id="wav" hidden>Запись голоса в формате PCM WAV<input type="file" name="audio" accept=".wav,audio/wav"></label>
+            <div class="assets"><label class="attach" data-icon="photo">Добавить фото<input class="sr-only" name="images" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
+              <span id="photo-count">до 6 файлов</span><button type="button" hidden id="clear-photos" class="link">Убрать</button></div>
+          </div>
+          <div class="sound-row">
+            <a href="#settings" class="voice"><span class="mini" data-icon="wave"></span><div><small>Голос</small><strong id="voice-name">Azure Speech</strong></div><span data-icon="chevron"></span></a>
+            <div class="music"><span class="mini" data-icon="music"></span><div><small>Фоновая музыка</small><strong>Мягкое пиано</strong></div>
+              <button type="button" id="listen" title="Послушать музыку" aria-label="Послушать музыку" data-icon="play"></button></div>
+          </div>
+          <div class="creator-footer">
+            <label class="review"><input type="checkbox" name="review">Согласовать сценарий</label>
+            <button class="primary launch" data-icon="spark">Создать видео</button>
+          </div>
+          <p class="error" id="create-error" hidden role="alert"></p>
+        </form>
+        <section class="demo" aria-label="Предпросмотр стиля">
+          <div class="demo-title"><span data-icon="layers">Namo Editorial</span><span>Пример стиля</span></div>
+          <div id="sample" class="sample"></div>
+          <div class="demo-controls"><button type="button" class="icon-only" aria-label="Предыдущий кадр" id="back" data-icon="back"></button><div id="dots"></div><button type="button" aria-label="Следующий кадр" class="icon-only" id="forward" data-icon="chevron"></button></div>
+        </section>
+      </div>
+      <div class="section-header recent-header"><h2>Последние видео</h2><a href="#projects" class="link">Все видео <span data-icon="arrow"></span></a></div>
+      <div class="gallery" id="recent"></div>
     </section>
+    <section id="projects" class="view" hidden>
+      <header class="page-header"><h1>Мои видео</h1><a class="primary" data-icon="plus" href="#studio">Создать видео</a></header>
+      <input type="search" placeholder="Найти видео" id="search" aria-label="Найти видео">
+      <div id="project-list" class="gallery"></div>
+    </section>
+    <section id="video" class="view" hidden><a class="link" href="#projects" data-icon="back">Мои видео</a><div id="project-content"></div></section>
 
     <section id="prompts" class="view" hidden>
       <header class="page-header">
@@ -82,7 +110,7 @@
             <label>API-ключ <span id="foundry-key-status" class="subtle"></span>
               <input name="foundry_key" type="password" autocomplete="new-password" placeholder="Введите для замены">
             </label>
-            <details><summary>Модели по ролям</summary><p class="subtle">Назначения в config.yaml имеют приоритет. Editorial использует тех же режиссёра, монтажёра звука и монтажёра с отдельными промптами.</p><dl id="role-models"></dl></details>
+            <details><summary>Модели по ролям</summary><p class="subtle">Назначения в config.yaml имеют приоритет. Монтаж использует роли Editorial.</p><dl id="role-models"></dl></details>
           </section>
           <section class="panel stack">
             <h2>Azure Speech</h2>
@@ -108,61 +136,12 @@
     </section>
   </main>
 
-  <dialog id="create-dialog">
-    <form id="create-form" class="stack">
-      <header class="section-header"><h2>Новый проект</h2><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></header>
-      <label>Исходный материал
-        <select name="mode">
-          <option value="topic">Тема и бриф</option><option value="script" selected>Готовый сценарий</option>
-          <option value="ssml">Разметка SSML</option><option value="audio">Озвучка WAV</option>
-        </select>
-      </label>
-      <label>Формат ролика
-        <select name="profile"><option value="editorial">Editorial · без диктора</option><option value="classic">Namo · с озвучкой</option></select>
-      </label>
-      <div id="motion-options" class="stack">
-        <div class="field-pair">
-          <label>Монтаж<select name="planner"><option value="local">Локально</option><option value="foundry">Microsoft Foundry</option></select></label>
-          <label>Звук<select name="soundtrack"><option value="music">Музыка и эффекты</option><option value="silent">Без звука</option></select></label>
-        </div>
-      </div>
-      <p class="subtle note" id="project-hint"></p>
-      <label id="create-text-label"><span id="input-label">Тема и бриф</span><textarea name="content" rows="5" required placeholder="О чём ролик?"></textarea></label>
-      <div id="editorial-fields" class="stack">
-        <div id="examples" class="field-pair">
-          <select id="example-name" aria-label="Пример сценария">
-            <option value="battery">Телефон · диаграмма</option>
-            <option value="combo">Комбо · чек и сравнение</option>
-            <option value="energy">Энергия · схема</option>
-            <option value="coffee">Кофе · цены</option>
-          </select>
-          <button type="button" id="example">Вставить пример сценария</button>
-        </div>
-        <details><summary>Фото, финальная фраза и подсказки</summary>
-          <div class="stack">
-            <label>Фотографии<input type="file" multiple name="images" accept="image/png,image/jpeg,image/webp"></label>
-            <p class="subtle">До 6 фото по 5 МБ. Лучше всего подходят PNG без фона. Для примера про комбо добавьте по порядку бургер, картошку и напиток. Без фото студия использует графику. В режиме Foundry модель получает названия файлов, сами фото остаются на компьютере.</p>
-            <label>Финальная фраза<input name="cta" maxlength="48" placeholder="Например, Подпишитесь на страницу"></label>
-            <p class="subtle">Оставьте пустым для завершения на вашем выводе. Для графики пишите числа цифрами. В локальном режиме разделите сравниваемые позиции точкой с запятой, а шаги стрелками. Например, «Путь заказа: Выбор → Оплата → Доставка».</p>
-          </div>
-        </details>
-      </div>
-      <p class="error" role="alert" id="create-error" hidden></p>
-      <label id="create-wav-label" hidden>Выберите PCM WAV <input name="audio" type="file" accept=".wav,audio/wav,audio/x-wav"></label>
-      <div class="field-pair">
-        <label>Язык <select name="language"></select></label>
-        <label>Кадров в секунду <input name="fps" type="number" min="1" max="240" value="24" required></label>
-      </div>
-      <label class="checkbox"><input type="checkbox" name="review"> Показать сценарий на согласование</label>
-      <div class="form-actions end"><button type="button" data-close>Отмена</button><button class="primary">Создать ролик</button></div>
-    </form>
-  </dialog>
   <dialog id="revise-dialog">
     <form id="revise-form" class="stack">
       <header class="section-header"><h2 id="revise-title"></h2><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></header>
       <label id="scene-field" hidden>Сцена <select name="scene"></select></label>
       <label><span id="revise-label"></span><textarea name="text" rows="7" required></textarea></label>
-      <div class="form-actions end"><button type="button" data-close>Отмена</button><button class="primary">Сохранить</button></div>
+      <p id="revise-error" class="error" role="alert"></p><div class="form-actions end"><button type="button" data-close>Отмена</button><button class="primary">Сохранить</button></div>
     </form>
   </dialog>
   <div id="notice" role="status" aria-live="polite" hidden></div>

@@ -33,3 +33,4 @@ render:
   timeout_seconds: 3600
   # Never flash an intermediate price or percentage during a spoken amount.
   exact_amounts: true
+  music_below_voice_db: 20
