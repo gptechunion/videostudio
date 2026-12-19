@@ -141,7 +141,7 @@ class NarratedTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "белый"):
             check_title_zone(frame, white=True)
 
-    def test_outro_only_for_an_explicit_request(self):
+    def test_outro_keeps_unrelated_text_and_runs_once(self):
         for source in ("Подпишитесь, чтобы узнать больше.", "Подписывайтесь!",
                        "Не забудь подписаться.", "И подпишись на канал."):
             plan = dict(scenes=[dict(source=source, id="s12", layout="focus", detail="Лишний текст")])
@@ -154,9 +154,13 @@ class NarratedTest(unittest.TestCase):
             self.assertTrue(shot["subscribe"])
         for source in ("Подписка стоит $10.", "Не подписывайтесь на рекламу.",
                        "Подпишите договор.", "Подпишитесь за $10.", "Как влияют бренды?"):
-            plan = dict(scenes=[dict(source=source, layout="focus")])
+            plan = dict(fps=24, durationFrames=96, scenes=[dict(source=source, layout="focus")])
             subscription_outro(plan, [])
             self.assertEqual(plan["scenes"][0]["layout"], "focus")
+            subscription_outro(plan, [])
+            self.assertEqual(len(plan["scenes"]), 2)
+            self.assertTrue(plan["scenes"][-1]["subscribe"])
+            self.assertEqual(plan["durationFrames"], 168)
 
     def test_merged_subscription_uses_spoken_cue(self):
         row = dict(id="s01", layout="stat", source="Итог $45. Подпишитесь!",
@@ -166,7 +170,7 @@ class NarratedTest(unittest.TestCase):
         first, outro = plan["scenes"]
         self.assertEqual(first["numbers"], ["$45"])
         self.assertEqual(first["source"], "Итог $45.")
-        self.assertEqual((first["endFrame"], outro["startFrame"], outro["endFrame"]), (60, 60, 96))
+        self.assertEqual((first["endFrame"], outro["startFrame"], outro["endFrame"]), (60, 60, 132))
 
     @unittest.skipUnless(os.environ.get("VS_RENDER_TEST") == "1", "requires Chromium")
     def test_coffee_outro_render(self):
@@ -213,13 +217,13 @@ class NarratedTest(unittest.TestCase):
             self.assertEqual(before["usage"], result["usage"])
             files = result["artifacts"]
             mix = read(Path(files["mix.json"]))
-            self.assertEqual(mix["seconds"], 4)
+            self.assertEqual(mix["seconds"], 7)
             self.assertLess(mix["peak"], .99)
             self.assertEqual(mix["musicBelowVoiceDb"], 20)
             report = read(Path(files["frames.json"]))
-            self.assertEqual(len(report), 6)
+            self.assertEqual(len(report), 9)
             self.assertEqual(report[1]["pinkText"], "white")
-            self.assertEqual(sum("heading" in row for row in report), 2)
+            self.assertEqual(sum("heading" in row for row in report), 3)
             probe = read(Path(files["ffprobe.json"]))
             self.assertEqual({s["codec_type"] for s in probe["streams"]}, {"video", "audio"})
             self.assertEqual(web_app.cli("run", pid)["done"], result["done"])

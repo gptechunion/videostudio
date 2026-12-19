@@ -9,7 +9,7 @@ from tools.headings import ground_titles
 from tools.validation import MSTTS, NS, XML_LANG, parse_ssml, schema, validate
 
 
-def make_ssml(text, segments, language, settings):
+def make_ssml(text, segments, language, settings, aliases=None):
     parts = [item["text"].strip() for item in segments]
     if re.sub(r"\s+", "", "".join(parts)) != re.sub(r"\s+", "", text):
         raise ValueError("Разметка изменила утверждённый текст")
@@ -23,7 +23,7 @@ def make_ssml(text, segments, language, settings):
         ET.SubElement(voice, f"{{{MSTTS}}}silence", type=kind, value=f"{settings[key]}ms")
     prosody = ET.SubElement(voice, "prosody", rate=settings["rate"])
     if language.lower().split("-")[0] == "ru":
-        _stressed(prosody, " ".join(parts))
+        _stressed(prosody, " ".join(parts), aliases or {})
     else:
         prosody.text = " ".join(parts)
     result = ET.tostring(root, encoding="unicode")
@@ -35,11 +35,46 @@ ACCENT = "́"
 # Homographs the voice misreads. Key: the word without stress; value: IPA per stressed spelling, default first.
 # «сто́ит» (costs, is worth) is the usual meaning in our scripts; «стои́т» (stands) must be marked by the author.
 STRESS = {
+    "маржа": {"маржа́": "mərˈʒa", "ма́ржа": "ˈmarʒə"},
     "стоит": {"сто́ит": "ˈstoɪt", "стои́т": "stɐˈit"},
     "стоят": {"сто́ят": "ˈstojət", "стоя́т": "stɐˈjat"},
     "цены": {"це́ны": "ˈt͡sɛnɨ", "цены́": "t͡sɨˈnɨ"},
 }
-WORD = re.compile(r"[\ẃ]+")
+BRANDS = {
+    "mcdonald's": "mɐkˈdonəlʲt͡s", "mcdonalds": "mɐkˈdonəlʲt͡s",
+    "макдональдс": "mɐkˈdonəlʲt͡s", "sephora": "sʲɪˈforə",
+}
+WORD = re.compile(r"[\ẃ]+(?:['’ʼ‘-][\ẃ]+)*")
+
+
+def key_for(word):
+    return plain(word).casefold().translate(str.maketrans("’ʼ‘", "'" * 3))
+
+
+def foreign_names(text):
+    return sorted({m[0] for m in WORD.finditer(text)
+                   if re.fullmatch(r"[a-zA-Z][a-zA-Z'’ʼ‘-]+", m[0])
+                   and key_for(m[0]) not in BRANDS})
+
+
+def russian_readings(names, result):
+    from jsonschema import ValidationError
+    required = {key_for(name) for name in names}
+    aliases = {}
+    for entry in result.get("readings", []):
+        name, reading = key_for(entry["name"]), entry["ru"].strip()
+        if name not in required:
+            continue
+        if not re.fullmatch(r"[а-яёА-ЯЁ]+(?:[ -][а-яёА-ЯЁ]+)*", reading):
+            raise ValidationError("Укажи чтение кириллицей для " + name)
+        if name in aliases and aliases[name] != reading:
+            raise ValidationError("Дай одно чтение для " + name)
+        aliases[name] = reading
+    if missing := required - aliases.keys():
+        raise ValidationError("Добавь русское чтение в readings для " + ", ".join(sorted(missing)))
+    return aliases
+
+
 GENITIVE_PRICE = re.compile(
     r"\b(?:нулевой|первоначальной|начальной|полной|обычной|розничной|базовой|рыночной|"
     r"исходной|конечной|итоговой|новой|старой|низкой|высокой|такой|этой|"
@@ -52,13 +87,16 @@ def plain(text):
     return text.replace(ACCENT, "")
 
 
-def _stressed(parent, text):
+def _stressed(parent, text, aliases):
     """Fill an SSML element with text, reading listed homographs with the stress the author meant."""
     last, pos = None, 0
     for match in WORD.finditer(text):
         word = match[0]
-        variants = STRESS.get(plain(word).casefold())
-        if not variants:
+        key = key_for(word)
+        variants = STRESS.get(key)
+        if key in BRANDS:
+            variants = {key: BRANDS[key]}
+        if not variants and key not in aliases:
             continue
         marked = word.casefold()
         if marked == "цены":
@@ -70,13 +108,17 @@ def _stressed(parent, text):
             elif not re.match(r"\s+(?:растут|выросли|упали|снизились|повысились|меняются|на)\b",
                               text[match.end():], re.I):
                 continue  # ambiguous: keep the voice's own prosody
-        ipa = variants.get(marked) or next(iter(variants.values()))
+
         before = plain(text[pos:match.start()])
         if last is None:
             parent.text = (parent.text or "") + before
         else:
             last.tail = (last.tail or "") + before
-        last = ET.SubElement(parent, "phoneme", alphabet="ipa", ph=ipa)
+        if variants:
+            ipa = variants.get(marked) or next(iter(variants.values()))
+            last = ET.SubElement(parent, "phoneme", alphabet="ipa", ph=ipa)
+        else:
+            last = ET.SubElement(parent, "sub", alias=aliases[key])
         last.text = plain(word)
         pos = match.end()
     rest = plain(text[pos:])

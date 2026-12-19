@@ -118,16 +118,21 @@ class Production:
         else:
             text = read(self.file("script", "script.json"))["text"]
             language = self.brief["language"]
-            segments = self.model("sound", text=text)["segments"]
+            from tools.audio_analysis import foreign_names, russian_readings
+            names = foreign_names(text) if language.lower().startswith("ru") else []
+            def checked(result):
+                return result["segments"], russian_readings(names, result)
+            segments, aliases = self.model("sound", text=text, names=names, check=checked)
+            save(dest / "readings.json", aliases)
             try:
-                raw = make_ssml(text, segments, language, CFG["voices"][language])
+                raw = make_ssml(text, segments, language, CFG["voices"][language], aliases)
             except ValueError as exc:
                 if str(exc) not in ("Разметка изменила утверждённый текст", "Разметка изменила границы слов"):
                     raise
                 parts = re.split(r"(?<=[,.!?])\s+", text.strip())
                 segments = [{"text": part, "pause": ("comma" if part.endswith(",") else "sentence")
                              if i < len(parts) - 1 else "none"} for i, part in enumerate(parts)]
-                raw = make_ssml(text, segments, language, CFG["voices"][language])
+                raw = make_ssml(text, segments, language, CFG["voices"][language], aliases)
         parse_ssml(raw)
         (dest / "voiceover.ssml").write_text(raw, encoding="utf-8")
 

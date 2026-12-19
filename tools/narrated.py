@@ -144,16 +144,18 @@ def fit_layouts(result, quantities):
 
 
 def subscription_outro(plan, words):
-    """Use the author's final call to subscribe, never an inferred marketing line."""
+    """Use a spoken call when available. Otherwise preserve the conclusion and add a music-only tail."""
     last = plan["scenes"][-1]
     source = last["source"]
     cue = re.search(
         r"(?:^|[.!?…]\s+)(?:(?:и|а ещё|так что|поэтому|пожалуйста|тогда|обязательно)[, ]+\s*)*"
         r"(?:подпишись|подпишитесь|подписывайся|подписывайтесь|"
         r"не забуд(?:ь|ьте)\s+подписаться)\b", source, re.I)
-    if not cue or NUMBER.search(source[cue.start():]):
+    if last.get("subscribe"):
         return
-    if cue.start():
+    if cue and NUMBER.search(source[cue.start():]):
+        cue = None
+    if cue and cue.start():
         # Very short closing sentences can be joined to the previous scene.
         # Retain the previous shot until the actual request is spoken.
         fps = plan["fps"]
@@ -161,13 +163,24 @@ def subscription_outro(plan, words):
                       if letters(w["text"]) in {"подпишись", "подпишитесь", "подписывайся",
                                                 "подписывайтесь", "подписаться"}), None)
         if start is None or min(start-last["startFrame"], last["endFrame"]-start) < .85*fps:
-            return
+            cue = None
+    if not cue:
+        start = plan["durationFrames"]
+        plan["durationFrames"] += 3 * plan["fps"]
+        last = dict(id="cta", source="", startFrame=start, endFrame=plan["durationFrames"])
+        plan["scenes"].append(last)
+    elif cue.start():
         split = cue.start()+1
         last.update(endFrame=start, source=source[:split].strip())
         if re.search(r"подпиш|подписыва", last["detail"], re.I) and not NUMBER.search(last["detail"]):
             last["detail"] = ""
         last = dict(id="cta", source=source[split:].strip(), startFrame=start, endFrame=plan["durationFrames"])
         plan["scenes"].append(last)
+    if "fps" in plan:
+        # Give the cursor time to complete the click even after a short spoken CTA.
+        end = max(last["endFrame"], last["startFrame"] + 3 * plan["fps"])
+        plan.update(durationFrames=end, audioSeconds=end / plan["fps"])
+        last["endFrame"] = end
     last.pop("circle", None)
     last.update(layout="cta", subscribe=True, title="Подпишитесь", detail="", icon="check",
                 labels=[], numbers=[], ratios=[], photo=0, accent="#b6ef43", composition=0,
@@ -238,6 +251,14 @@ class Narrated(Editorial):
             # Keep supporting copy only when it adds information. The complete narration
             # remains in the WAV and SRT, including the words removed from the graphic.
             detail = row["detail"]
+            if row["title"].endswith(",") and re.match(r"^(Если|Когда|Чтобы|Хотя|Пока)\b", detail):
+                detail = row["detail"] = detail[0].lower() + detail[1:]
+            if len(row["numbers"]) == 1 and not row["photo"] and row["layout"] == "focus":
+                # "Всего $3 до подарка" keeps its qualifier above the amount.
+                value = row["numbers"][0]
+                if re.fullmatch(r"(?:всего )?" + re.escape(value) + r" до подарка[.!]?", detail, re.I):
+                    row.update(layout="stat", detail="До подарка всего" if detail.lower().startswith("всего") else "До подарка")
+                    detail = row["detail"]
             if not row["numbers"] and not re.search(r"подпиш|не |без ", detail, re.I):
                 common = stems(detail) & stems(row["title"])
                 if len(common) >= 2 or len(detail.split()) > 7 or letters(detail) == letters(row["source"]):
@@ -250,10 +271,14 @@ class Narrated(Editorial):
                     row["detail"] = detail.rsplit(row["numbers"][0], 1)[0].strip()
             if "нулевой цены" in row["source"].casefold() and row["icon"] in ("bolt", "question", "target"):
                 row["icon"] = "tag"
+            if (i and row["icon"] == plan["scenes"][i-1]["icon"]
+                    and re.search("зарабатыв", row["source"], re.I)):
+                row["icon"] = "coin"
             if (i and row["icon"] == plan["scenes"][i-1]["icon"] == "gift"
                     and re.search("продаж|выручк", row["source"], re.I)):
                 row["icon"] = "growth"
             row["accent"] = ["#ff368b", "#b6ef43", "#ff8a00"][(i + self.brief.get("take", 0)) % 3]
+        plan["voiceSeconds"] = plan["audioSeconds"]
         subscription_outro(plan, read(self.file("voice", "audio_analysis.json"))["words"])
         last = plan["scenes"][-1]
         if last.get("subscribe"):

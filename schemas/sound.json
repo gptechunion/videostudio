@@ -5,6 +5,16 @@
   ],
   "additionalProperties": false,
   "properties": {
+    "readings": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "ru"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "ru": {"type": "string", "minLength": 1, "maxLength": 100}
+        }
+      }
+    },
     "segments": {
       "type": "array",
       "items": {
