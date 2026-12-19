@@ -1,0 +1,39 @@
+name: VideoStudio
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+      VS_RENDER_TEST: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - if: runner.os == 'Linux'
+        run: sh install.sh
+      - if: runner.os == 'Windows'
+        run: .\install.ps1
+      - run: npm run check --prefix renderer
+      - run: node --check web/app.js
+      - if: runner.os == 'Linux'
+        run: .venv/bin/python -m unittest discover -s tests -v
+        env:
+          VS_TEST_BROWSER: /usr/bin/google-chrome
+      - if: runner.os == 'Windows'
+        run: .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+        env:
+          VS_TEST_BROWSER: 'C:\Program Files\Google\Chrome\Application\chrome.exe'

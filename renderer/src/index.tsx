@@ -1,3 +1,4 @@
+import {Editorial, EditorialPlan} from './editorial';
 import React from 'react';
 import {AbsoluteFill, Audio, Composition, Sequence, continueRender, delayRender, registerRoot, staticFile,
   useCurrentFrame, useVideoConfig} from 'remotion';
@@ -13,7 +14,7 @@ import {Block, Node, SceneContext, estimate, span as widthOf} from './blocks';
 type Scene = {id: string; startFrame: number; endFrame: number; title: string; blocks: Node[];
   events: Array<{frame: number; action: string}>};
 type Caption = {start: number; end: number; text: string};
-type Plan = {fps: number; durationFrames: number; scenes: Scene[]; captions?: Caption[]};
+type Plan = {profile?:'classic'; fps: number; durationFrames: number; scenes: Scene[]; captions?: Caption[]};
 
 // Layout reverse-engineered from the approved reference: heading on top, infographic zone, subtitles below it.
 const HEAD = {top: 236, height: 200, size: 84};
@@ -22,7 +23,7 @@ const SUBS = {top: 1236, height: 170, size: 46};
 
 // Fonts must be ready before the first frame is captured, otherwise frames fall back to system fonts.
 const fonts = delayRender('fonts');
-Promise.all(['700 80px "Inter Tight"', '400 40px Inter', '500 40px Inter', '600 40px Inter']
+Promise.all(['900 120px Inter','700 80px "Inter Tight"', '400 40px Inter', '500 40px Inter', '600 40px Inter']
   .map(f => document.fonts.load(f, 'Аа1'))).then(() => continueRender(fonts), () => continueRender(fonts));
 
 const bare = (w: string) => w.replace(/[*.,!?:;—–-]/g, '').toLowerCase();
@@ -109,7 +110,7 @@ const Subtitles: React.FC<{captions: Caption[]}> = ({captions}) => {
     fontSize: SUBS.size, lineHeight: 1.3, color: design.colors.ink, opacity}}>{cap.text}</div>;
 };
 
-const Movie: React.FC<{plan: Plan}> = ({plan}) => <AbsoluteFill style={{background: design.colors.white}}>
+const Movie: React.FC<{plan: Plan|EditorialPlan}> = ({plan}) => plan.profile==='editorial'? <Editorial plan={plan}/>: <AbsoluteFill style={{background: design.colors.white}}>
   <Audio src={staticFile('voiceover.wav')} />
   {plan.scenes.map((scene, i) => <Sequence key={scene.id} from={scene.startFrame}
     durationInFrames={scene.endFrame - scene.startFrame}><Shot scene={scene} previous={plan.scenes[i - 1]} next={plan.scenes[i + 1]} /></Sequence>)}
@@ -119,7 +120,7 @@ const Movie: React.FC<{plan: Plan}> = ({plan}) => <AbsoluteFill style={{backgrou
 function Root() {
   return <Composition id="Main" component={Movie} width={design.canvas.width} height={design.canvas.height}
     fps={design.canvas.finalFps} durationInFrames={1}
-    defaultProps={{plan: {fps: 60, durationFrames: 1, scenes: []}} as {plan: Plan}}
+    defaultProps={{plan: {fps: 60, durationFrames: 1, scenes: []}} as {plan: Plan|EditorialPlan}}
     calculateMetadata={({props}) => ({fps: props.plan.fps, durationInFrames: props.plan.durationFrames})} />;
 }
 registerRoot(Root);

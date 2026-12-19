@@ -6,6 +6,14 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 from studio import CFG, required
 
 
+class TransientFoundryError(OSError):
+    """Retry only short server-requested waits within the existing attempt budget."""
+
+    def __init__(self, message, delay):
+        super().__init__(message)
+        self.delay = delay
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
@@ -37,9 +45,19 @@ def generate(role, instructions, inputs, schema, usage):
         with build_opener(NoRedirect()).open(request, timeout=cfg["timeout_seconds"]) as response:
             result = json.load(response)
     except HTTPError as exc:
-        raise RuntimeError(f"Foundry HTTP {exc.code}, deployment {deployment}") from None
-    usage("tokens", result.get("usage", {}))
+        message = f"Foundry HTTP {exc.code}, deployment {deployment}"
+        if exc.code in (408,429,500,502,503,504):
+            retry = exc.headers.get("Retry-After") if exc.headers else None
+            if retry is None or (retry.isdigit() and int(retry)<=60):
+                raise TransientFoundryError(message,int(retry or 0)) from None
+        raise RuntimeError(message) from None
+    if not isinstance(result,dict) or not result.get("choices"):
+        raise ValueError(f"Foundry не вернул choices для роли {role}")
+    usage("tokens", result.get("usage") or {})
     choice = result["choices"][0]
     if choice["finish_reason"] != "stop":
         raise ValueError(f"Foundry finish_reason={choice['finish_reason']}")
-    return json.loads(choice["message"]["content"])
+    content = (choice.get("message") or {}).get("content")
+    if not isinstance(content,str):
+        raise ValueError(f"Пустой ответ Foundry для роли {role}")
+    return json.loads(content)

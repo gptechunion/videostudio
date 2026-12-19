@@ -22,9 +22,19 @@ def create(args):
     fps = args.fps if args.fps is not None else TOKENS["canvas"]["draftFps" if args.draft else "finalFps"]
     if not 1 <= fps <= 240:
         raise ValueError("FPS вне диапазона 1–240")
-    if not set(args.review) <= set(dependencies(mode)):
+    editorial = args.profile == "editorial"
+    if editorial and (mode not in ("topic","script") or (mode == "topic" and args.planner == "local")):
+        raise ValueError("Для темы выберите Foundry. Для WAV или SSML выберите озвучку.")
+    if editorial and args.fps is None:
+        fps = 24
+    if not set(args.review) <= set(dependencies(mode, editorial)):
         raise ValueError("Выбран пропущенный этап согласования")
     brief = {"mode": mode, "language": args.language, "fps": fps, "review": args.review}
+    if editorial:
+        if len(args.cta.strip()) > 48:
+            raise ValueError("Финальный призыв до 48 знаков")
+        brief.update(profile=args.profile, planner=args.planner, soundtrack=args.soundtrack,
+                     photos=[Path(p).stem[:60] for p in args.photo], cta=args.cta.strip())
     if mode == "topic":
         brief["topic"] = args.topic.strip()
         if not brief["topic"]:
@@ -38,10 +48,22 @@ def create(args):
         elif not src.read_text("utf-8-sig").strip():
             raise ValueError("Пустой сценарий")
         brief["input"] = "input" + {"script": ".txt", "ssml": ".ssml", "audio": ".wav"}[mode]
+    if mode=="script":
+        brief["title"]=" ".join(src.read_text("utf-8-sig").split())[:64]
     root = PROJECTS / uuid.uuid4().hex
     root.mkdir(parents=True)
+    if editorial and args.photo:
+        from tools.editorial import copy_photos
+        try:
+            copy_photos(args.photo, root)
+        except Exception:
+            shutil.rmtree(root)
+            raise
     if mode != "topic":
         shutil.copyfile(src, root / brief["input"])
+    if editorial:
+        from tools.direction import next_theme
+        brief["theme"] = next_theme(PROJECTS)
     save(root / "state.json", {"id": root.name, "brief": brief, "status": "ready", "usage": {},
                                "active": [], "approved": {}, "done": {}})
     return {"id": root.name}
@@ -77,7 +99,7 @@ def export(root):
     tmp = root / "sources.tmp"
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
         for name, path in state["artifacts"].items():
-            if name != "video.mp4":
+            if not name.endswith(".mp4"):
                 z.write(path, "artifacts/" + name)
         for folder in ("renderer/src", "style-library/namo-motion-studio"):
             for path in (ROOT / folder).rglob("*"):
@@ -85,7 +107,7 @@ def export(root):
                     z.write(path, str(path.relative_to(ROOT)))
         for name in ("render.mjs", "package.json", "package-lock.json", "tsconfig.json"):
             z.write(ROOT / "renderer" / name, "renderer/" + name)
-        z.writestr("README.txt", "From renderer: npm ci\nCreate public/ containing only voiceover.wav.\n"
+        z.writestr("README.txt", "From renderer: npm ci\nCreate public/ and copy voiceover.wav or score.wav and photo-*.png from artifacts/ when present.\n"
                    "node render.mjs ../artifacts/plan.json public output.mp4 2\n")
     tmp.replace(dest)
     return {"zip": str(dest), "video": state["artifacts"]["video.mp4"]}
@@ -119,6 +141,8 @@ def execute(args):
         state = job.state
         if args.cmd == "run":
             job.run(args.to, args.resume)
+        elif args.cmd == "variant":
+            job.variant(args.restore)
         elif args.cmd == "rerun":
             if args.stage not in job.graph:
                 raise ValueError("Этап пропущен для этого входа")
@@ -141,10 +165,13 @@ def execute(args):
                 raise ValueError("Пустой сценарий")
             new = "script-" + uuid.uuid4().hex + ".txt"
             (root / new).write_text(data, encoding="utf-8")
-            job.brief.update(mode="script", input=new)
+            job.brief.pop("topic", None)
+            job.brief.update(mode="script", input=new, title=" ".join(data.split())[:64])
             invalidate(state, "script", job.graph)
             job.commit()
         elif args.cmd == "scene":
+            if job.editorial and (job.brief["planner"]=="local" or args.scene=="cta"):
+                raise ValueError("Правки по описанию доступны для содержательных сцен Foundry")
             if "edit" not in state["done"]:
                 raise ValueError("Требуется завершённый монтажный план")
             version = state["done"]["edit"]["version"]
@@ -191,12 +218,19 @@ def parser():
     for name in ("topic", "script", "ssml", "audio"):
         inp.add_argument("--" + name)
     new.add_argument("--language", default=CFG["language"])
+    new.add_argument("--profile", choices=["classic","editorial"], default="classic")
+    new.add_argument("--planner", choices=["local","foundry"], default="foundry")
+    new.add_argument("--soundtrack", choices=["music","silent"], default="music")
+    new.add_argument("--photo", action="append", default=[])
+    new.add_argument("--cta", default="")
     new.add_argument("--fps", type=int)
     new.add_argument("--draft", action="store_true")
     new.add_argument("--review", nargs="+", choices=STAGES, default=[])
-    for cmd in ("status", "run", "rerun", "cancel", "approve", "set-script", "scene", "direct", "export"):
+    for cmd in ("status", "variant", "run", "rerun", "cancel", "approve", "set-script", "scene", "direct", "export"):
         s = sub.add_parser(cmd)
         s.add_argument("id")
+        if cmd == "variant":
+            s.add_argument("--restore", type=int)
         if cmd == "run":
             s.add_argument("--to", default="render", choices=STAGES)
             s.add_argument("--resume", action="store_true")

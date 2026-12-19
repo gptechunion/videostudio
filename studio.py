@@ -48,7 +48,10 @@ def required(name):
 
 
 def prompt_path(role):
-    return next((ROOT / "agents").glob(f"*-{role}.md"))
+    matches = list((ROOT / "agents").glob(f"[0-9][0-9]-{role}.md"))
+    if len(matches) != 1:
+        raise ValueError(f"Для роли {role} нужен один файл NN-{role}.md")
+    return matches[0]
 
 
 def prompt(role):

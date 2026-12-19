@@ -24,6 +24,15 @@
         <div><h1>Проекты</h1><p>Создание и монтаж видео</p></div>
         <button class="primary" data-open="create">＋ Новый проект</button>
       </header>
+      <details class="guide panel"><summary>Как собрать первый ролик</summary>
+        <ol>
+          <li>Нажмите «Новый проект». Вставьте сценарий или выберите «Тема и бриф» для сценариста Foundry.</li>
+          <li>Для ролика без диктора выберите Editorial. На компьютере без ключей работает локальный монтаж готового текста. Одна короткая фраза на строке даёт одну сцену.</li>
+          <li>Для смыслового монтажа введите адрес ресурса и ключ в <a href="#settings">настройках Foundry</a>. Проверьте модели по ролям. Для озвучки или распознавания WAV также укажите регион и ключ Speech. Облачные вызовы оплачиваются в Azure.</li>
+          <li>Нажмите «Создать ролик». При включённом согласовании проверьте текст и нажмите «Утвердить». После рендера скачайте MP4. В Editorial дополнительно появятся обложка и лист кадров.</li>
+        </ol>
+        <p>Если задача прервалась, выберите проект и нажмите «Запустить». Студия продолжит с сохранённых этапов. После правки сценария снова запустите проект.</p>
+      </details>
       <div id="project-list" class="project-list" aria-label="Список проектов"></div>
       <div id="project-content"></div>
     </section>
@@ -69,11 +78,11 @@
           <section class="panel stack">
             <h2>Azure Foundry</h2>
             <label>Endpoint <input name="base_url" type="url" placeholder="https://resource.openai.azure.com/openai/v1"></label>
-            <label>Развёртывание модели <input name="deployment" placeholder="Имя развёртывания"></label>
+            <label>Резервное развёртывание <input name="deployment" placeholder="Имя развёртывания"></label>
             <label>API-ключ <span id="foundry-key-status" class="subtle"></span>
               <input name="foundry_key" type="password" autocomplete="new-password" placeholder="Введите для замены">
             </label>
-            <details><summary>Модели по ролям</summary><dl id="role-models"></dl></details>
+            <details><summary>Модели по ролям</summary><p class="subtle">Назначения в config.yaml имеют приоритет. Editorial использует тех же режиссёра, монтажёра звука и монтажёра с отдельными промптами.</p><dl id="role-models"></dl></details>
           </section>
           <section class="panel stack">
             <h2>Azure Speech</h2>
@@ -104,18 +113,48 @@
       <header class="section-header"><h2>Новый проект</h2><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></header>
       <label>Исходный материал
         <select name="mode">
-          <option value="topic">Тема и бриф</option><option value="script">Готовый сценарий</option>
+          <option value="topic">Тема и бриф</option><option value="script" selected>Готовый сценарий</option>
           <option value="ssml">Разметка SSML</option><option value="audio">Озвучка WAV</option>
         </select>
       </label>
+      <label>Формат ролика
+        <select name="profile"><option value="editorial">Editorial · без диктора</option><option value="classic">Namo · с озвучкой</option></select>
+      </label>
+      <div id="motion-options" class="stack">
+        <div class="field-pair">
+          <label>Монтаж<select name="planner"><option value="local">Локально</option><option value="foundry">Microsoft Foundry</option></select></label>
+          <label>Звук<select name="soundtrack"><option value="music">Музыка и эффекты</option><option value="silent">Без звука</option></select></label>
+        </div>
+      </div>
+      <p class="subtle note" id="project-hint"></p>
       <label id="create-text-label"><span id="input-label">Тема и бриф</span><textarea name="content" rows="5" required placeholder="О чём ролик?"></textarea></label>
+      <div id="editorial-fields" class="stack">
+        <div id="examples" class="field-pair">
+          <select id="example-name" aria-label="Пример сценария">
+            <option value="battery">Телефон · диаграмма</option>
+            <option value="combo">Комбо · чек и сравнение</option>
+            <option value="energy">Энергия · схема</option>
+            <option value="coffee">Кофе · цены</option>
+          </select>
+          <button type="button" id="example">Вставить пример сценария</button>
+        </div>
+        <details><summary>Фото, финальная фраза и подсказки</summary>
+          <div class="stack">
+            <label>Фотографии<input type="file" multiple name="images" accept="image/png,image/jpeg,image/webp"></label>
+            <p class="subtle">До 6 фото по 5 МБ. Лучше всего подходят PNG без фона. Для примера про комбо добавьте по порядку бургер, картошку и напиток. Без фото студия использует графику. В режиме Foundry модель получает названия файлов, сами фото остаются на компьютере.</p>
+            <label>Финальная фраза<input name="cta" maxlength="48" placeholder="Например, Подпишитесь на страницу"></label>
+            <p class="subtle">Оставьте пустым для завершения на вашем выводе. Для графики пишите числа цифрами. В локальном режиме разделите сравниваемые позиции точкой с запятой, а шаги стрелками. Например, «Путь заказа: Выбор → Оплата → Доставка».</p>
+          </div>
+        </details>
+      </div>
+      <p class="error" role="alert" id="create-error" hidden></p>
       <label id="create-wav-label" hidden>Выберите PCM WAV <input name="audio" type="file" accept=".wav,audio/wav,audio/x-wav"></label>
       <div class="field-pair">
         <label>Язык <select name="language"></select></label>
-        <label>Кадров в секунду <input name="fps" type="number" min="1" max="240" value="60" required></label>
+        <label>Кадров в секунду <input name="fps" type="number" min="1" max="240" value="24" required></label>
       </div>
       <label class="checkbox"><input type="checkbox" name="review"> Показать сценарий на согласование</label>
-      <div class="form-actions end"><button type="button" data-close>Отмена</button><button class="primary">Создать</button></div>
+      <div class="form-actions end"><button type="button" data-close>Отмена</button><button class="primary">Создать ролик</button></div>
     </form>
   </dialog>
   <dialog id="revise-dialog">
