@@ -6,11 +6,13 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 import orchestrator as cli
 import web_app
 from studio import ENV, read
+from tools.direction import direct
+from tools.render import check_circle
 from tools.editorial import NUMBER, beats, chart
 from tools.validation import validate
 
@@ -70,8 +72,12 @@ class EditorialTest(unittest.TestCase):
             )
 
     def test_examples(self):
-        for name, layout in (("combo", "receipt"), ("coffee", "stat"),
-                             ("energy", "steps"), ("battery", "bars")):
+        for name, layout in (
+            ("combo", "receipt"),
+            ("coffee", "stat"),
+            ("energy", "steps"),
+            ("battery", "bars"),
+        ):
             with self.subTest(name=name):
                 src = Path(__file__).resolve().parents[1] / "examples" / (name + ".txt")
                 pid = self.new(src.read_text("utf-8"))
@@ -144,6 +150,99 @@ class EditorialTest(unittest.TestCase):
             self.command("scene", pid, "s01", "Покажи цену")
             self.assertEqual(len(called), 6)
 
+    def test_direction(self):
+        def design(project, take):
+            return direct(
+                {
+                    "scenes": [
+                        {"layout": kind}
+                        for kind in [
+                            "hero",
+                            "question",
+                            "question",
+                            "stat",
+                            "stat",
+                            "stat",
+                            "steps",
+                        ]
+                    ]
+                },
+                project,
+                take,
+            )
+
+        self.assertEqual(design("a", 1), design("a", 1))
+        self.assertEqual(
+            len({design("a", n)["scenes"][0]["composition"] for n in range(3)}), 3
+        )
+        sequences = set()
+        for i in range(32):
+            scenes = design(str(i), 0)["scenes"]
+            self.assertNotEqual(scenes[1]["circle"], scenes[2]["circle"])
+            for a, b in zip(scenes, scenes[1:]):
+                self.assertNotEqual(a["transition"], b["transition"])
+                self.assertNotEqual(a["entrance"], b["entrance"])
+            sequences.add(
+                tuple(
+                    (s["composition"], s["entrance"], s["transition"]) for s in scenes
+                )
+            )
+        self.assertEqual(len(sequences), 32)
+
+    def test_new_project_rotation(self):
+        themes = [
+            self.command("status", self.new("Что происходит?"))["brief"]["theme"]
+            for _ in range(6)
+        ]
+        self.assertEqual(themes, [0, 1, 2, 0, 1, 2])
+
+    def test_circle_regression(self):
+        spec = {"x": 540, "y": 1190, "radius": 302, "stroke": 28}
+        frame = Image.new("RGB", (1080, 1920), "#b6ef43")
+        draw = ImageDraw.Draw(frame)
+        draw.ellipse((238, 888, 841, 1491), fill="white", outline="black", width=28)
+        check_circle(frame, spec)
+        damaged = frame.copy()
+        ImageDraw.Draw(damaged).rectangle((530, 880, 550, 930), fill="white")
+        with self.assertRaisesRegex(ValueError, "Разрыв"):
+            check_circle(damaged, spec)
+        draw.line((740, 1390, 940, 1550), fill="black", width=45)
+        with self.assertRaisesRegex(ValueError, "Лишняя"):
+            check_circle(frame, spec)
+
+    def test_local_variant_uses_frozen_edit_and_rolls_back(self):
+        def render(plan, wav, dest, cancelled):
+            (dest / "video.mp4").write_bytes(b"demo")
+
+        pid = self.new("Сколько стоит кофе?\nЦена 500 ₽.", "--soundtrack", "silent")
+        with patch("tools.editorial.render", side_effect=render):
+            before = self.command("run", pid)
+            with patch(
+                "jobs.Job.run",
+                side_effect=AssertionError("Unexpected pipeline restart"),
+            ):
+                after = self.command("variant", pid)
+                plan = read(Path(after["artifacts"]["plan.json"]))
+                old = read(Path(before["artifacts"]["plan.json"]))
+                self.assertNotEqual(plan["direction"]["name"], old["direction"]["name"])
+                self.assertEqual(before["done"]["edit"], after["done"]["edit"])
+                self.assertEqual(plan["durationFrames"], old["durationFrames"])
+                self.assertEqual(
+                    [s["title"] for s in plan["scenes"]],
+                    [s["title"] for s in old["scenes"]],
+                )
+                restored = self.command("variant", pid, "--restore", "0")
+                self.assertEqual(before["artifacts"], restored["artifacts"])
+                with self.assertRaises(ValueError):
+                    self.command("variant", pid, "--restore", "77")
+        with patch("tools.editorial.render", side_effect=ValueError("bad frame")):
+            with self.assertRaisesRegex(ValueError, "bad frame"):
+                self.command("variant", pid)
+        restored = self.command("status", pid)
+        self.assertEqual(before["artifacts"], restored["artifacts"])
+        self.assertEqual(restored["status"], "complete")
+        self.assertEqual(restored["brief"]["take"], 0)
+
     def test_images(self):
         image = self.folder / "in.png"
         image.write_bytes(b"no")
@@ -191,7 +290,7 @@ class EditorialTest(unittest.TestCase):
             ENV, {"VS_BROWSER_PATH": os.environ.get("VS_TEST_BROWSER", "")}
         ):
             pid = self.new(
-                "Путь света: Луч → Призма → Спектр",
+                "Как меняется свет?\nПуть света: Луч → Призма → Спектр",
                 "--soundtrack",
                 "silent",
                 "--fps",
@@ -201,6 +300,10 @@ class EditorialTest(unittest.TestCase):
             probe = read(Path(state["artifacts"]["ffprobe.json"]))
             self.assertEqual([s["codec_type"] for s in probe["streams"]], ["video"])
             self.assertEqual(state["status"], "complete")
+            report = read(Path(state["artifacts"]["frames.json"]))
+            self.assertEqual([r.get("circle") for r in report[:3]], ["ok"] * 3)
+            self.assertEqual(len(report), 6)
+            self.assertIn("motion.jpg", state["artifacts"])
             with zipfile.ZipFile(self.command("export", pid)["zip"]) as archive:
                 self.assertIsNone(archive.testzip())
                 self.assertIn("artifacts/grid.jpg", archive.namelist())

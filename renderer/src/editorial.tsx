@@ -18,6 +18,13 @@ type Scene = {
   collage?: number[];
   variant?: number;
   thumbnails?: boolean;
+  composition?: number;
+  entrance?: 'lift' | 'slide' | 'unfold';
+  accent?: string;
+  circle?: { x: number; y: number; radius: number; stroke: number };
+  transition?: string;
+  columns?: boolean;
+  timeline?: boolean;
 };
 export type EditorialPlan = {
   profile: 'editorial';
@@ -91,6 +98,8 @@ function text(
   width = 900,
   x = 540,
   weight = 900,
+  entrance: Scene['entrance'] = 'lift',
+  left = false,
 ) {
   if (!value) return null;
   const leading = weight === 900 ? 1 : 1.13;
@@ -100,6 +109,7 @@ function text(
       style={box(x - width / 2, y, width, height, {
         ...Center,
         flexDirection: 'column',
+        alignItems: left ? 'flex-start' : 'center',
         fontWeight: weight,
         letterSpacing: weight === 900 ? '-.055em' : '-.027em',
         fontSize: size,
@@ -110,7 +120,19 @@ function text(
         const p = ease(t - i * 0.065);
         return (
           <div key={i} style={{ clipPath: 'inset(-12% -15% -12% -15%)' }}>
-            <div style={{ whiteSpace: 'pre', opacity: p, transform: transform((1 - p) * size * 1.18) }}>
+            <div
+              style={{
+                whiteSpace: 'pre',
+                opacity: p,
+                transform:
+                  entrance === 'slide'
+                    ? 'translateX(' + (p - 1) * 160 + 'px)'
+                    : entrance === 'unfold'
+                      ? 'scale(' + (0.9 + 0.1 * p) + ')'
+                      : transform((1 - p) * size * 1.18),
+                clipPath: entrance === 'unfold' ? 'inset(-10% ' + 100 * (1 - p) + '% -10% -10%)' : undefined,
+              }}
+            >
               {line}
             </div>
           </div>
@@ -146,22 +168,22 @@ const layers = (t: number, top: number) =>
         background,
         borderRadius: 154,
         transformOrigin: '50% 15%',
-        transform: transform(
-          1290 * (1 - ease(t - 0.065 * i, 0.75)),
-          -10 + i * 2 + 1.4 * Math.sin(2 * t + i),
-        ),
+        transform: transform(1290 * (1 - ease(t - 0.065 * i, 0.75)), -10 + i * 2 + 1.4 * Math.sin(2 * t + i)),
       })}
     />
   ));
 
 function subject(s: Scene, t: number, y: number, size: number, opening = false) {
-  const k = opening ? 1 : pop(t);
+  const k = opening ? 1 : s.entrance === 'lift' ? pop(t) : 0.85 + 0.15 * ease(t);
+  const x = !opening && s.entrance === 'slide' ? 1040 * (1 - ease(t, 0.62)) : 0;
   const tilt = -4 + Math.sin(2 * t) * 2;
   return (
     <div
       style={box(540 - size / 2, y - size / 2, size, size, {
         ...Center,
-        transform: transform(10 * Math.sin(3 * t), tilt, k),
+        transform: 'translateX(' + x + 'px) ' + transform(10 * Math.sin(3 * t), tilt, k),
+        clipPath:
+          !opening && s.entrance === 'unfold' ? 'circle(' + ease(t, 0.56) * 110 + '% at 50% 50%)' : undefined,
       })}
     >
       {s.collage?.length ? (
@@ -234,7 +256,11 @@ function list(s: Scene, t: number) {
   return (
     <div
       style={box(88, y, 904, height, {
-        transform: transform((1 - ease(t)) * 1100, slip ? -2 + Math.sin(t * 2) * 0.75 : 0),
+        transform: transform(
+          s.entrance === 'unfold' ? 0 : (1 - ease(t)) * 1100,
+          slip ? -2 + Math.sin(t * 2) * 0.75 : 0,
+        ),
+        clipPath: s.entrance === 'unfold' ? 'inset(0 0 ' + (1 - ease(t, 1)) * 100 + '% 0)' : undefined,
       })}
     >
       {slip && (
@@ -261,7 +287,10 @@ function list(s: Scene, t: number) {
             key={i}
             style={box(26, 56 + i * gap, 852, gap - 26, {
               opacity: p,
-              transform: transform(94 * (1 - p), steps ? (i % 2 ? 3 : -3) : 0),
+              transform:
+                s.entrance === 'slide'
+                  ? 'translateX(' + (i % 2 ? 1 : -1) * (1 - p) * 290 + 'px)'
+                  : transform(94 * (1 - p), steps ? (i % 2 ? 3 : -3) : 0),
               borderRadius: 38,
               background: steps ? color : slip ? (i === s.labels.length - 1 ? lime : white) : '#f6f6f6',
               borderTop: slip ? '4px dashed #aaa' : undefined,
@@ -304,136 +333,335 @@ function list(s: Scene, t: number) {
   );
 }
 
-function scene(s: Scene, t: number, i: number) {
-  const first = i === 0;
-  const intro = first ? t + 1 : t;
-  const { layout } = s;
-  const question = layout === 'question';
-  const stat = layout === 'stat';
-  const focus = layout === 'focus';
+function outro(s: Scene, t: number) {
   const subscribe = /подпиш|подписыва/i.test(s.title);
-  const bg = question ? lime : layout === 'receipt' ? orange : white;
-  if (layout === 'cta')
-    return (
-      <>
-        {layers(t, 1260)}
-        {subject(s, t, 545, 565)}
-        {text(s.title, t, 860, 330, 124)}
-        <div
-          style={box(148, 1316, 784, 182, {
-            ...Center,
-            background: t < 1.48 ? ink : white,
-            color: t < 1.48 ? white : ink,
-            borderRadius: 100,
-            transform: transform(0, -4, pop(t - 0.28) * (1 - 0.08 * Math.exp(-((t - 1.48) ** 2) / 0.004))),
-          })}
-        >
-          {subscribe ? (
-            <span style={{ fontSize: 76, letterSpacing: '-.05em' }}>
-              {t < 1.48 ? 'Подписаться' : 'Вы подписаны'}
-            </span>
-          ) : t < 1.48 ? (
-            <Icon name="heart" size={100} color={pink} />
-          ) : (
-            <Icon name="check" size={100} color={ink} />
-          )}
-          <svg
-            style={box(
-              560 + 540 * (1 - ease(t - 0.79, 0.75)),
-              97 + 450 * (1 - ease(t - 0.79, 0.75)) + 620 * ease(t - 1.94),
-              135,
-              150,
-            )}
-            viewBox="0 0 160 180"
-          >
-            <path
-              d="M14 12L144 94L91 104L127 154L91 173L59 117L22 155Z"
-              stroke={ink}
-              strokeWidth={9}
-              strokeLinejoin="round"
-              fill={white}
-            />
-          </svg>
-        </div>
-      </>
-    );
   return (
-    <AbsoluteFill style={{ background: bg }}>
-      {layout === 'hero' && layers(intro, 1040)}
-      {focus && (
+    <>
+      {s.composition === 1 ? (
         <div
-          style={box(0, 865, 1080, 1080, {
-            borderRadius: '50%',
-            background: orange,
-            transform: transform(0, 0, pop(intro)),
+          style={box(-110, 1250, 1350, 900, {
+            background: pink,
+            transform: transform((1 - ease(t)) * 980, 6),
           })}
         />
-      )}
-      {text(s.title, intro, 222, 318, 151)}
-      {marker(t + 0.03, 558, question ? ink : pink)}
-      {text(s.detail, t - 0.13, 626, 185, 54, 888, 540, 500)}
-      {question && (
+      ) : s.composition === 2 ? (
         <div
-          style={box(215, 901, 580, 580, {
-            ...Center,
-            borderRadius: '100%',
-            background: white,
-            border: '40px solid ' + ink,
-            transform: transform(10 * Math.sin(2 * t), -14 + 6 * Math.sin(t * 2), pop(intro)),
+          style={box(-85, -500, 1250, 1320, {
+            borderRadius: '50%',
+            background: lime,
+            transform: transform(0, 0, pop(t)),
           })}
+        />
+      ) : (
+        layers(t, 1260)
+      )}
+      {subject(s, t, 545, 565)}
+      {text(s.title, t, 860, 330, 124)}
+      <div
+        style={box(148, 1316, 784, 182, {
+          ...Center,
+          background: t < 1.48 ? ink : white,
+          color: t < 1.48 ? white : ink,
+          borderRadius: 100,
+          transform: transform(0, -4, pop(t - 0.28) * (1 - 0.08 * Math.exp(-((t - 1.48) ** 2) / 0.004))),
+        })}
+      >
+        {subscribe ? (
+          <span style={{ fontSize: 76, letterSpacing: '-.05em' }}>
+            {t < 1.48 ? 'Подписаться' : 'Вы подписаны'}
+          </span>
+        ) : t < 1.48 ? (
+          <Icon name="heart" size={100} color={pink} />
+        ) : (
+          <Icon name="check" size={100} color={ink} />
+        )}
+        <svg
+          style={box(
+            560 + 540 * (1 - ease(t - 0.79, 0.75)),
+            97 + 450 * (1 - ease(t - 0.79, 0.75)) + 620 * ease(t - 1.94),
+            135,
+            150,
+          )}
+          viewBox="0 0 160 180"
         >
+          <path
+            d="M14 12L144 94L91 104L127 154L91 173L59 117L22 155Z"
+            stroke={ink}
+            strokeWidth={9}
+            strokeLinejoin="round"
+            fill={white}
+          />
+        </svg>
+      </div>
+    </>
+  );
+}
+
+function header(s: Scene, t: number, flipped: boolean, bg: string) {
+  const left = s.composition === 1;
+  const top = flipped ? 968 : 184;
+  const accent = bg === white ? s.accent || pink : ink;
+  const label = left ? 546 : 540;
+  return (
+    <>
+      {left && <div style={box(100, top - 38, 330 * ease(t), 21, { background: accent })} />}
+      {text(s.title, t, top, 346, left ? 154 : 149, 890, label, 900, s.entrance, left)}
+      {!left &&
+        (flipped ? (
           <div
-            style={box(211, 509, 80, 320, {
-              background: ink,
-              borderRadius: 50,
-              transform: 'rotate(-43deg)',
-              transformOrigin: '50% 0',
+            style={box(540 - 230 * ease(t - 0.13), top + 376, 460 * ease(t - 0.13), 17, {
+              background: accent,
+              borderRadius: 20,
             })}
           />
-          {s.photo ? (
-            <Img
-              src={staticFile('photo-' + s.photo + '.png')}
-              style={{ width: 438, height: 438, borderRadius: '50%', objectFit: 'contain' }}
-            />
-          ) : (
-            <span style={{ fontSize: 456 }}>?</span>
-          )}
-        </div>
-      )}
-      {stat && (
-        <>
-          {s.variant === 1 ? (
+        ) : (
+          marker(t + 0.03, top + 361, accent)
+        ))}
+      {text(s.detail, t - 0.13, top + 423, 186, 55, 880, label, 500, s.entrance, left)}
+    </>
+  );
+}
+
+// One square with one circular clip. Nothing is attached to the outline.
+function circle(s: Scene, t: number) {
+  const { x, y, radius: r, stroke } = s.circle || { x: 540, y: 1190, radius: 302, stroke: 28 };
+  const size = 2 * r;
+  const inner = (r - stroke) * 1.62;
+  const enter = ease(t, 0.52);
+  const drift = Math.sin(2 * t) * 3;
+  const scale = s.entrance === 'unfold' ? 1 : 0.74 + 0.26 * enter;
+  return (
+    <div
+      style={box(x - r, y - r, size, size, {
+        ...Center,
+        background: white,
+        borderRadius: '50%',
+        overflow: 'hidden',
+        border: stroke + 'px solid ' + ink,
+        opacity: enter,
+        transform:
+          'translateX(' + (s.entrance === 'slide' ? 310 * (1 - enter) : 0) + 'px) scale(' + scale + ')',
+      })}
+    >
+      <div
+        style={{
+          ...Center,
+          width: inner,
+          height: inner,
+          overflow: 'hidden',
+          borderRadius: '50%',
+          transform: transform(0, drift, 0.86 + 0.14 * pop(t - 0.15)),
+        }}
+      >
+        {s.photo ? (
+          <Img
+            src={staticFile('photo-' + s.photo + '.png')}
+            style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+          />
+        ) : (
+          <Icon name={s.icon === 'target' ? 'question' : s.icon} color={ink} size={inner * 0.74} weight={3} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function columns(s: Scene, t: number) {
+  const w = 876 / s.labels.length;
+  return (
+    <div style={box(102, 849, 876, 682)}>
+      {s.labels.map((label, i) => {
+        const a = t - 0.16 - i * 0.19;
+        const h = 454 * s.ratios[i] * ease(a, 0.79);
+        return (
+          <div key={i} style={box(i * w, 0, w, 682)}>
             <div
-              style={box(0, 1450, 1080, 500, {
-                background: pink,
-                transform: transform(575 * (1 - ease(t)), -7, 1.25),
+              style={box(20, 552 - h, w - 40, h, {
+                background: [pink, lime, orange][i],
+                borderRadius: '19px 19px 0 0',
               })}
             />
-          ) : (
-            layers(t - 0.1, 1490)
-          )}
-          <div style={box(0, 904, 1080, 406, { transform: transform(0, -4, pop(intro - 0.17)) })}>
-            {s.variant === 1 && (
-              <div style={box(128, 46, 824, 316, { background: lime, borderRadius: 62 })} />
-            )}
-            {s.variant === 2 && (
-              <div
-                style={box(120, 211, 840, 122, {
-                  background: orange,
-                  transformOrigin: 'left',
-                  transform: 'scaleX(' + ease(t - 0.49) + ')',
-                })}
-              />
-            )}
-            {text(s.numbers[0], 1, 0, 400, 227, 658)}
-            {!s.variant && marker(t - 0.56, 0, pink, true)}
+            {text(s.numbers[i], a, 456 - h, 91, 80, w - 18, w / 2)}
+            {text(label, a, 582, 115, 49, w - 15, w / 2, 600)}
           </div>
-          {text(s.labels[0] || '', t - 0.65, 1312, 122, 64)}
+        );
+      })}
+      <div style={box(0, 552, 876, 7, { background: ink })} />
+    </div>
+  );
+}
+
+function timeline(s: Scene, t: number) {
+  const interval = s.labels.length === 3 ? 234 : 346;
+  return (
+    <div style={box(96, 884, 888, 720)}>
+      <div
+        style={box(89, 103, 10, interval * (s.labels.length - 1) * ease(t - 0.17, 1.26), { background: ink })}
+      />
+      {s.labels.map((label, i) => {
+        const a = t - i * 0.39;
+        return (
+          <div key={i} style={box(0, interval * i, 888, 194)}>
+            <div
+              style={box(6, 9, 176, 176, {
+                ...Center,
+                borderRadius: '50%',
+                background: [orange, lime, pink][i],
+                fontSize: 95,
+                fontWeight: 900,
+                transform: transform(0, 0, pop(a)),
+              })}
+            >
+              {i + 1}
+            </div>
+            {text(label, a, 0, 192, 88, 626, 545, 900, 'slide', true)}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function price(s: Scene, t: number, flip: boolean) {
+  const variant = s.variant || 0;
+  const y = flip ? 338 : 882;
+  const a = ease(t - 0.12, 0.54);
+  return (
+    <>
+      {variant === 0 && !flip && layers(t - 0.12, 1510)}
+      <div
+        style={box(0, y, 1080, 420, {
+          transform:
+            variant === 1
+              ? 'translateX(' + (1 - a) * 1140 + 'px) rotate(-4deg)'
+              : transform(0, variant === 2 ? 0 : -4, variant === 2 ? 1 : pop(t - 0.12)),
+        })}
+      >
+        {variant === 1 && <div style={box(107, 30, 866, 344, { background: lime, borderRadius: 48 })} />}
+        {variant === 2 && <div style={box(89, 265, 902 * a, 95, { background: orange })} />}
+        {text(
+          s.numbers[0],
+          variant === 2 ? t - 0.1 : 1,
+          0,
+          400,
+          variant === 2 ? 269 : 220,
+          variant === 2 ? 864 : 678,
+          540,
+          900,
+          variant === 2 ? 'unfold' : 'lift',
+        )}
+        {!variant && marker(t - 0.43, 0, pink, true)}
+      </div>
+      {text(s.labels[0] || '', t - 0.56, y + 432, 124, 63)}
+    </>
+  );
+}
+
+function scene(s: Scene, t: number, i: number) {
+  const intro = i === 0 ? t + 1 : t;
+  const { layout, composition = 0 } = s;
+  const flip = composition === 2 && ['hero', 'focus', 'question', 'stat'].includes(layout);
+  const bg =
+    layout === 'question'
+      ? s.accent || lime
+      : layout === 'receipt'
+        ? composition === 1
+          ? lime
+          : orange
+        : white;
+  if (layout === 'cta') return outro(s, t);
+  const main = layout === 'hero' || layout === 'focus';
+  const area = flip ? 555 : 1200;
+  const accent = s.accent || orange;
+  return (
+    <AbsoluteFill style={{ background: bg }}>
+      {main && (
+        <>
+          {flip ? (
+            <div
+              style={box(-175, -490, 1430, 1380, {
+                borderRadius: '50%',
+                background: accent,
+                transform: transform((ease(intro, 0.6) - 1) * 980),
+              })}
+            />
+          ) : composition === 1 ? (
+            <div
+              style={box(-87, 896, 1290, 1200, {
+                background: accent,
+                transform: 'rotate(-7deg) translateX(' + (1 - ease(intro, 0.61)) * 1350 + 'px)',
+              })}
+            />
+          ) : layout === 'hero' ? (
+            layers(intro, 1040)
+          ) : (
+            <div
+              style={box(0, 865, 1080, 1080, {
+                background: accent,
+                borderRadius: '50%',
+                transform: transform(0, 0, pop(intro)),
+              })}
+            />
+          )}
+          {subject(s, t - 0.07, area, flip ? 543 : layout === 'hero' ? 660 : 595, i === 0)}
         </>
       )}
-      {(focus || layout === 'hero') && subject(s, t - 0.1, 1210, focus ? 600 : 714, first)}
-      {['receipt', 'steps', 'bars'].includes(layout) && list(s, t)}
+      {layout === 'stat' && price(s, intro, flip)}
+      {header(s, intro, flip, bg)}
+      {layout === 'question' && circle(s, intro)}
+      {layout === 'bars' && s.columns
+        ? columns(s, intro)
+        : layout === 'steps' && s.timeline
+          ? timeline(s, intro)
+          : ['receipt', 'steps', 'bars'].includes(layout) && list(s, intro)}
     </AbsoluteFill>
+  );
+}
+
+function transition(s: Scene, dt: number) {
+  const amount = clamp(1 - Math.abs(dt) / 0.285);
+  const accent = s.accent || lime;
+  if (s.transition === 'iris')
+    return (
+      <AbsoluteFill style={{ background: accent, clipPath: 'circle(' + amount * 1170 + 'px at 50% 50%)' }} />
+    );
+  if (s.transition === 'shutter')
+    return (
+      <>
+        {[orange, lime, pink].map((background, i) => (
+          <div
+            key={i}
+            style={box(0, 639 * i, 1080, 645, {
+              background,
+              transform: 'translateX(' + (i % 2 === 0 ? 1 : -1) * dt * 5700 + 'px)',
+            })}
+          />
+        ))}
+      </>
+    );
+  if (s.transition === 'push')
+    return (
+      <div
+        style={box(-160, -340, 1400, 2600, {
+          background: ink,
+          transform: 'translateX(' + -dt * 8100 + 'px) rotate(7deg)',
+          borderRight: '64px solid ' + accent,
+        })}
+      />
+    );
+  return (
+    <>
+      {[lime, pink, orange].map((background, j) => (
+        <div
+          key={j}
+          style={box(-380, -430, 1840, 2780, {
+            background,
+            borderRadius: 176,
+            transform: transform(-(dt - 0.045 * (j - 1)) * 13000, -9),
+          })}
+        />
+      ))}
+    </>
   );
 }
 
@@ -441,26 +669,14 @@ export const Editorial: React.FC<{ plan: EditorialPlan }> = ({ plan }) => {
   const f = useCurrentFrame();
   const i = plan.scenes.findIndex((s) => s.endFrame > f);
   const active = plan.scenes[i];
-  const boundary = plan.scenes.find(
-    (s) => s.startFrame > 0 && Math.abs(s.startFrame - f) < plan.fps * 0.32,
-  );
+  const boundary = plan.scenes.find((s) => s.startFrame > 0 && Math.abs(s.startFrame - f) < plan.fps * 0.32);
   return (
     <AbsoluteFill
       style={{ background: white, fontFamily: 'Inter', color: ink, fontWeight: 900, overflow: 'hidden' }}
     >
       {plan.soundtrack === 'music' && <Audio src={staticFile('score.wav')} />}
       {scene(active, (f - active.startFrame) / plan.fps, i)}
-      {boundary &&
-        [lime, pink, orange].map((background, j) => (
-          <div
-            key={j}
-            style={box(-380, -430, 1840, 2780, {
-              background,
-              borderRadius: 176,
-              transform: transform(-((f - boundary.startFrame) / plan.fps - 0.045 * (j - 1)) * 13000, -9),
-            })}
-          />
-        ))}
+      {boundary && transition(boundary, (f - boundary.startFrame) / plan.fps)}
     </AbsoluteFill>
   );
 };

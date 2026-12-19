@@ -219,6 +219,7 @@ def project_data(server, root):
     if "plan.json" in project["artifacts"]:
         plan = read(Path(files["plan.json"]))
         project["scenes"] = [s["id"] for s in plan["scenes"]]
+        project["direction"] = plan.get("direction", {})
         project["seconds"] = round(plan["durationFrames"]/plan["fps"],1)
         project["scene_titles"] = {s["id"]:s["title"] for s in plan["scenes"]}
     return project
@@ -461,6 +462,13 @@ class Handler(BaseHTTPRequestHandler):
         if action == "run":
             resume = ["--resume"] if data.get("resume") else []
             start_worker(self.server, root, "run", pid, "--to", stage, *resume)
+        elif action == "variant":
+            if "restore" in data:
+                if type(data["restore"]) is not int:
+                    raise ValueError("Неверный номер варианта")
+                cli("variant", pid, "--restore", str(data["restore"]))
+            else:
+                start_worker(self.server, root, "variant", pid)
         elif action in ("rerun", "export"):
             start_worker(self.server, root, action, pid, *([stage] if action == "rerun" else []))
         elif action == "scene":

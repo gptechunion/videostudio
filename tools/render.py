@@ -74,31 +74,71 @@ def render(plan, wav, dest, cancelled):
     if not ok:
         raise ValueError("MP4 не прошёл проверку ffprobe")
 
+
+def check_circle(image, spec):
+    """Inspect the actual decoded pixels. A handle breaks the clean outer annulus."""
+    import numpy as np
+    x, y, r, stroke = (spec[k] for k in ("x", "y", "radius", "stroke"))
+    reach = r + 44
+    if not reach < x < image.width - reach or not reach < y < image.height - reach:
+        raise ValueError("Контур круга выходит за границы кадра")
+    region = image.crop((x-reach, y-reach, x+reach, y+reach)).convert("L")
+    gray = np.asarray(region)
+    ys, xs = np.ogrid[-reach:reach, -reach:reach]
+    distance = np.hypot(xs + .5, ys + .5)
+    edge = gray[(distance >= r-stroke+5) & (distance < r-5)]
+    outside = gray[(distance > r+6) & (distance < reach)]
+    if not edge.size or (edge > 78).sum() > 24:
+        raise ValueError("Разрыв или смещение контура круга")
+    if (outside < 70).sum() > 24:
+        raise ValueError("Лишняя деталь снаружи круга")
+
+
 def contact_sheet(plan, dest, cancelled):
-    """Remotion's bundled ffmpeg lacks select/tile. Seek per scene and assemble with Pillow."""
+    """Seek to the settled entrance, reading phase and exit before the next transition."""
     import io
     from PIL import Image
-    scenes=plan["scenes"]
-    columns=min(4,len(scenes))
-    rows=(len(scenes)+columns-1)//columns
-    grid=Image.new("RGB",(columns*274-4,rows*484-4),"#242527")
-    report=[]
-    ffmpeg=binary("ffmpeg")
-    for i,scene in enumerate(scenes):
-        cancelled()
-        frame=scene["startFrame"]+int(.68*(scene["endFrame"]-scene["startFrame"]))
-        cmd=[ffmpeg,"-v","error","-ss",str(frame/plan["fps"]),"-i",str(dest/"video.mp4"),
-             "-frames:v","1","-f","image2pipe","-c:v","png","pipe:1"]
-        with Image.open(io.BytesIO(subprocess.check_output(cmd,timeout=60))) as image:
-            image.load()
-            if i==0:
-                image.convert("RGB").save(dest/"cover.jpg",quality=96)
-            image.thumbnail((270,480))
-            grid.paste(image,((i%columns)*274,(i//columns)*484))
-            lo,hi=image.convert("L").getextrema()
-            report.append({"id":scene["id"],"frame":frame,"contrastRange":hi-lo})
-    grid.save(dest/"grid.jpg",quality=94)
-    save(dest/"frames.json",report)
-    blank=[r["id"] for r in report if r["contrastRange"]<12]
-    if blank:
-        raise ValueError("Однотонные контрольные кадры в сценах "+", ".join(blank))
+
+    scenes = plan["scenes"]
+    columns = min(4, len(scenes))
+    rows = (len(scenes)+columns-1)//columns
+    grid = Image.new("RGB", (columns*274-4,rows*484-4), "#242527")
+    strip = Image.new("RGB", (3*164-4, len(scenes)*288-4), "#242527")
+    report = []
+    issues = []
+    ffmpeg = binary("ffmpeg")
+    fps = plan["fps"]
+    for i, scene in enumerate(scenes):
+        start, end = scene["startFrame"], scene["endFrame"]
+        frames = [start + round(.85*fps), start + int(.68*(end-start)), end - max(1,round(.5*fps))]
+        for j, frame in enumerate(frames):
+            cancelled()
+            cmd = [ffmpeg, "-v", "error", "-ss", str(max(0, (frame-.2)/fps)), "-i", str(dest/"video.mp4"),
+                   "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"]
+            with Image.open(io.BytesIO(subprocess.check_output(cmd,timeout=60))) as image:
+                image.load()
+                entry = {"id":scene["id"], "frame":frame, "phase":["enter","read","hold"][j]}
+                if scene["layout"] == "question":
+                    try:
+                        check_circle(image, scene["circle"])
+                        entry["circle"] = "ok"
+                    except ValueError as exc:
+                        entry["circle"] = str(exc)
+                        issues.append(f"{scene['id']} ({frame}) {exc}")
+                if j == 1:
+                    if i == 0:
+                        image.convert("RGB").save(dest/"cover.jpg", quality=96)
+                    image.thumbnail((270,480))
+                    grid.paste(image, ((i%columns)*274,(i//columns)*484))
+                image.thumbnail((160,284))
+                strip.paste(image, (j*164,i*288))
+                lo, hi = image.convert("L").getextrema()
+                entry["contrastRange"] = hi-lo
+                if hi-lo < 12:
+                    issues.append(f"{scene['id']} ({frame}) однотонный кадр")
+                report.append(entry)
+    grid.save(dest/"grid.jpg", quality=94)
+    strip.save(dest/"motion.jpg", quality=91)
+    save(dest/"frames.json", report)
+    if issues:
+        raise ValueError("Проверьте motion.jpg. " + ", ".join(issues[:4]))

@@ -61,6 +61,9 @@ def create(args):
             raise
     if mode != "topic":
         shutil.copyfile(src, root / brief["input"])
+    if editorial:
+        from tools.direction import next_theme
+        brief["theme"] = next_theme(PROJECTS)
     save(root / "state.json", {"id": root.name, "brief": brief, "status": "ready", "usage": {},
                                "active": [], "approved": {}, "done": {}})
     return {"id": root.name}
@@ -138,6 +141,8 @@ def execute(args):
         state = job.state
         if args.cmd == "run":
             job.run(args.to, args.resume)
+        elif args.cmd == "variant":
+            job.variant(args.restore)
         elif args.cmd == "rerun":
             if args.stage not in job.graph:
                 raise ValueError("Этап пропущен для этого входа")
@@ -221,9 +226,11 @@ def parser():
     new.add_argument("--fps", type=int)
     new.add_argument("--draft", action="store_true")
     new.add_argument("--review", nargs="+", choices=STAGES, default=[])
-    for cmd in ("status", "run", "rerun", "cancel", "approve", "set-script", "scene", "direct", "export"):
+    for cmd in ("status", "variant", "run", "rerun", "cancel", "approve", "set-script", "scene", "direct", "export"):
         s = sub.add_parser(cmd)
         s.add_argument("id")
+        if cmd == "variant":
+            s.add_argument("--restore", type=int)
         if cmd == "run":
             s.add_argument("--to", default="render", choices=STAGES)
             s.add_argument("--resume", action="store_true")

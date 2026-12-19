@@ -9,7 +9,8 @@ def score(plan, path, cancelled):
     rate = 48000
     count = round(rate * plan["durationFrames"] / plan["fps"])
     mix = np.zeros((count, 2), dtype=np.float32)
-    rng = np.random.default_rng(312)
+    theme = plan.get("direction", {}).get("theme", 0)
+    rng = np.random.default_rng(312 + theme)
 
     def add(at, signal, pan=0.0):
         start = round(at * rate)
@@ -37,8 +38,12 @@ def score(plan, path, cancelled):
     ]
     for bar in range(0, count // rate + 1, 2):
         cancelled()
-        bass, chord = chords[(bar // 2) % 4]
-        for beat in (0, 0.75, 1.375):
+        bass, chord = chords[(bar // 2 + theme) % 4]
+        if theme == 1:
+            chord = chord[1:] + [chord[0] + 12]
+        if theme == 2:
+            chord = [chord[0], chord[2], chord[-1] + 12]
+        for beat in [(0, 0.75, 1.375), (0, 0.625, 1.5), (0, 1.25)][theme]:
             for i, key in enumerate(chord):
                 note(
                     bar + beat + 0.009 * i,
@@ -68,7 +73,10 @@ def score(plan, path, cancelled):
             )
     for i, scene in enumerate(plan["scenes"]):
         start = scene["startFrame"] / plan["fps"]
-        if i:
+        if i and scene.get("transition") == "iris":
+            note(start - 0.15, 64, 0.09, 0.31)
+            note(start, 76, 0.075, 0.26)
+        elif i:
             noise = np.convolve(rng.normal(size=19200), np.ones(12) / 12, mode="same")
             add(
                 start - 0.2,

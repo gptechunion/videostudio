@@ -190,12 +190,27 @@ function showProject(data) {
     else links.append(button("Собрать ZIP", () => action("export"), "", busy || data.status !== "complete"));
     if (data.artifacts.includes("cover.jpg")) {
       links.append(artifact(data,"cover.jpg","Обложка"),artifact(data,"grid.jpg","Лист кадров"));
+      if(data.artifacts.includes("motion.jpg")) links.append(artifact(data,"motion.jpg","Фазы движения"));
       work.append(el("a",{href:artifact(data,"grid.jpg","",true).href,target:"_blank",rel:"noopener"},
         el("img",{className:"grid-preview",alt:"Раскадровка",src:artifact(data,"grid.jpg","",true).href})));
     }
     preview.append(links);
+    if (data.brief.profile === "editorial" && data.status === "complete") {
+      const current = data.brief.take || 0;
+      const variants = el("div", {className:"toolbar"},
+        button("Ещё вариант", () => action("variant"), "primary", busy));
+      if (data.takes_edit === data.done.edit?.version && Object.keys(data.takes || {}).length > 1) {
+        const choices = el("select", {ariaLabel:"Версия ролика"},
+          ...Object.keys(data.takes).map(n => option(n, "Вариант " + (Number(n) + 1))));
+        choices.value = String(current);
+        choices.onchange = () => task(() => action("variant", {restore:Number(choices.value)}));
+        variants.append(choices);
+      }
+      preview.append(caption("Вариант " + (current + 1) + (data.direction?.name ? " · " + data.direction.name : "")),
+        variants, caption("Меняет композиции, движение и переходы без запросов к моделям. Текст и предыдущая версия сохраняются."));
+    }
   }
-  const other = data.artifacts.filter((name) => !["video.mp4", "sources.zip","cover.jpg","grid.jpg"].includes(name));
+  const other = data.artifacts.filter((name) => !["video.mp4", "sources.zip","cover.jpg","grid.jpg","motion.jpg"].includes(name));
   if (other.length) preview.append(el("details", {}, el("summary", {}, "Файлы проекта"),
     el("div", {className: "artifact-list"}, ...other.map((name) => artifact(data, name)))));
   $("#project-content").replaceChildren(head, el("div", {className: "project-grid"}, work, preview));

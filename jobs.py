@@ -37,6 +37,10 @@ def invalidate(state, stage, graph):
     for name, deps in graph.items():
         if stale.intersection(deps):
             stale.add(name)
+    if "edit" in stale:
+        state.pop("takes_edit", None)
+        state.pop("takes", None)
+        state["brief"].pop("take", None)
     for name in stale:
         state["done"].pop(name, None)
         state.get("approved", {}).pop(name, None)
@@ -121,7 +125,8 @@ class Job:
             if stage == "edit":
                 identity.extend([self.brief.get("cta"),self.brief["soundtrack"]])
             if stage == "render":
-                files += [ROOT/"tools/score.py", *sorted(self.root.glob("photo-*.png"))]
+                identity.extend([self.brief.get("take", 0), self.brief.get("theme")])
+                files += [ROOT/"tools/direction.py", ROOT/"tools/score.py", *sorted(self.root.glob("photo-*.png"))]
             uses_model = uses_model and self.brief["planner"] == "foundry"
         if uses_model:
             cfg = {**CFG["foundry"], **CFG["foundry"]["roles"].get(stage, {})}
@@ -174,6 +179,51 @@ class Job:
             with self.mutex:
                 self.state["active"].remove(name)
                 self.commit()
+
+    def variant(self, restore=None):
+        """Render a fresh take against the saved edit, without running any model."""
+        state = self.state
+        if not self.editorial or state["status"] != "complete" or "render" not in state["done"]:
+            raise ValueError("Нужен готовый ролик Editorial")
+        edit = state["done"]["edit"]["version"]
+        if state.get("takes_edit") != edit:
+            state.update(takes_edit=edit, takes={})
+        current = self.brief.get("take", 0)
+        takes = state["takes"]
+        takes[str(current)] = state["done"]["render"]
+        if restore is not None:
+            entry = takes.get(str(restore))
+            if not entry or not all((self.root / "versions" / entry["version"] / f).is_file()
+                                    for f in entry["files"]):
+                raise ValueError("Вариант недоступен")
+            (self.root / "sources.zip").unlink(missing_ok=True)
+            self.brief["take"] = restore
+            state["done"]["render"] = entry
+            state.pop("error", None)
+            if "render" in self.brief["review"]:
+                state["approved"]["render"] = entry["version"]
+            self.commit()
+            return
+        self.cancelled()
+        self.brief["take"] = max(map(int, takes)) + 1
+        state.update(status="running", active=[])
+        state.pop("error", None)
+        self.commit()
+        try:
+            self.stage("render")
+            takes[str(self.brief["take"])] = state["done"]["render"]
+            if "render" in self.brief["review"]:
+                state["status"] = "awaiting_approval"
+            else:
+                state["status"] = "complete"
+        except Exception as exc:
+            self.brief["take"] = current
+            state["done"]["render"] = takes[str(current)]
+            state.update(status="complete", error=str(exc))
+            (self.root / "cancel").unlink(missing_ok=True)
+            raise
+        finally:
+            self.commit()
 
     def run(self, target, resume=False):
         if target not in self.graph:

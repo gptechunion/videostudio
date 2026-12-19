@@ -10,6 +10,7 @@ from PIL import Image, ImageOps
 
 from pipeline import Production
 from studio import read, save
+from tools.direction import direct
 from tools.render import render
 from tools.score import score
 
@@ -338,6 +339,7 @@ class Editorial(Production):
 
     def render(self, dest):
         plan = read(self.file("edit", "plan.json"))
+        direct(plan, self.root.name, self.brief.get("take", 0), self.brief.get("theme"))
         save(dest / "plan.json", plan)
         for i in range(1, len(self.brief["photos"]) + 1):
             shutil.copyfile(self.root / f"photo-{i}.png", dest / f"photo-{i}.png")
