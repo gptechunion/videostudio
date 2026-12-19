@@ -148,3 +148,15 @@ dialog::backdrop { background: #08090bc4; }
   h1 { font-size: 1.75rem; }
   .form-actions { flex-wrap: wrap; }
 }
+.guide {margin-bottom:20px;line-height:1.6;background:var(--surface);padding:15px 20px}
+.guide a,.guide summary {color:var(--accent)}
+.guide li {margin:6px 0}
+.guide p {color:var(--muted)}
+.grid-preview,progress {width:100%;border-radius:8px;accent-color:var(--accent)}
+#editorial-fields details {padding:12px;background:var(--surface);border-radius:8px}
+#example {justify-self:start;font-size:.88rem}
+#create-dialog {width:min(610px,calc(100% - 24px))}
+#create-dialog .stack {gap:12px}
+#create-dialog .form-actions {position:sticky;bottom:-23px;background:var(--panel);padding:12px 0}
+#create-error {overflow-wrap:anywhere}
+@media(max-width:520px){.field-pair{grid-template-columns:minmax(0,1fr)}.page-header{flex-wrap:wrap}}

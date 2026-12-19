@@ -1,5 +1,7 @@
 """Production stages. Model responses are data, consumed only after validation."""
 import copy
+import json
+import time
 import shutil
 import tempfile
 import re
@@ -15,7 +17,9 @@ from tools.validation import parse_ssml, schema, validate, wav_info
 
 ROLES = {"script": "scriptwriter", "concept": "director", "sound": "sound-director",
          "board": "audio-director", "edit": "video-editor"}
+ROLES.update(motion_concept="motion-director", motion_board="motion-board", motion_edit="motion-edit")
 STYLE_DOCS = {
+    "motion_concept": ("EDITORIAL.md",), "motion_board": ("EDITORIAL.md",), "motion_edit": ("EDITORIAL.md",),
     "concept": ("DESIGN.md", "DIRECTION.md"),
     "board": ("DESIGN.md", "DIRECTION.md"),
     "edit": ("DESIGN.md", "DIRECTION.md", "SKILL.md", "WORKFLOW.md", "QA.md", "design-system.json"),
@@ -38,17 +42,28 @@ class Production:
     def file(self, stage, name):
         return self.inputs[stage] / name
 
-    def model(self, name, check=None, prepare=None, trace=None, **inputs):
-        instruction = model_instructions(name)
-        spec = schema(name)
+    def model(self, name, check=None, prepare=None, trace=None, profile=None, **inputs):
+        instruction = model_instructions(profile or name)
+        spec = schema(profile or name)
         self.cancelled()
         attempts = 5 if name == "edit" else 3  # the editor's long structured answer needs more repair rounds
         for attempt in range(attempts):
+            self.cancelled()
             try:
                 result = azure_foundry.generate(name, instruction, inputs, spec, self.usage)
-            except OSError:  # timeouts, dropped TLS connections and other transient network failures
+            except InterruptedError:
+                raise
+            except json.JSONDecodeError:
+                if attempt == attempts - 1:
+                    raise ValueError("Foundry не вернул корректный JSON. Проверьте развёртывание роли " + name)
+                instruction += "\nОтвет должен содержать ровно один валидный JSON."
+                continue
+            except OSError as error:
                 if attempt == attempts - 1:
                     raise
+                for _ in range(max(2**attempt, getattr(error, "delay", 0))):
+                    self.cancelled()
+                    time.sleep(1)
                 continue
             if trace:
                 save(trace / f"response-{attempt + 1}.json", result)

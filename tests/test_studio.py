@@ -281,7 +281,10 @@ class StudioTest(unittest.TestCase):
             self.assertEqual(st["status"], "complete")
             self.assertTrue(Path(self.command("export", pid)["zip"]).is_file())
             probe = read(Path(st["artifacts"]["ffprobe.json"]))
-            self.assertEqual(next(s["nb_frames"] for s in probe["streams"] if s["codec_type"] == "video"), "30")
+            video = next(s for s in probe["streams"] if s["codec_type"] == "video")
+            self.assertEqual(video["avg_frame_rate"], "30/1")
+            self.assertAlmostEqual(float(video["duration"]), 3.0, places=2)
+            self.assertEqual(int(video["nb_frames"]), 3 * 30)
 
     def test_reject_external_ssml(self):
         with self.assertRaises(ValueError):
