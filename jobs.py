@@ -11,7 +11,7 @@ from filelock import FileLock
 
 from pipeline import Production
 from tools.editorial import Editorial
-from studio import CFG, ROOT, STYLE, read, save
+from studio import CFG, ROOT, STYLE, prompt_path, read, save
 
 STAGES = ("script", "concept", "sound", "voice", "board", "edit", "render")
 
@@ -128,7 +128,7 @@ class Job:
             identity.extend([cfg.get("deployment") or ENV.get(cfg["deployment_env"]), ENV.get(cfg["base_url_env"])])
             if self.editorial:
                 identity.append(cfg.get("temperature"))
-            files += list((ROOT / "agents").glob("*-" + ROLES[role] + ".md"))
+            files.append(prompt_path(ROLES[role]))
             files += [ROOT / "schemas" / (role + ".json"), ROOT / "providers/azure_foundry.py"]
         if stage == "sound" and self.brief["mode"] != "ssml":
             identity.append(CFG["voices"][self.brief["language"]])

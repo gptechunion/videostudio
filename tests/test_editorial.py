@@ -156,6 +156,12 @@ class EditorialTest(unittest.TestCase):
             read(Path(state["artifacts"]["plan.json"]))["scenes"][0]["collage"], [2, 1]
         )
 
+    def test_distinct_prompts(self):
+        prompts = web_app.PROMPT_FILES
+        self.assertEqual(prompts["concept"].name, "02-director.md")
+        self.assertEqual(prompts["motion_concept"].name, "09-motion-director.md")
+        self.assertEqual(len(prompts), len(set(prompts.values())))
+
     def test_web(self):
         for role in ("motion_board", "motion_concept", "motion_edit"):
             self.assertIn("Namo Editorial", web_app.prompt_data(role)["effective"])

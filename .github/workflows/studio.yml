@@ -4,8 +4,15 @@ permissions:
   contents: read
 jobs:
   validate:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+      VS_RENDER_TEST: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,10 +23,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: sh install.sh
+      - if: runner.os == 'Linux'
+        run: sh install.sh
+      - if: runner.os == 'Windows'
+        run: .\install.ps1
       - run: npm run check --prefix renderer
       - run: node --check web/app.js
-      - run: .venv/bin/python -m unittest discover -s tests -v
+      - if: runner.os == 'Linux'
+        run: .venv/bin/python -m unittest discover -s tests -v
         env:
-          VS_RENDER_TEST: '1'
           VS_TEST_BROWSER: /usr/bin/google-chrome
+      - if: runner.os == 'Windows'
+        run: .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+        env:
+          VS_TEST_BROWSER: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
