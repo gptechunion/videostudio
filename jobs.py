@@ -146,6 +146,8 @@ class Job:
                 from tools.narrated import clean_copy
                 code.append(source(clean_copy))
             if stage == "render":
+                from tools.narrated import subscription_outro
+                code.append(source(subscription_outro))
                 files.append(ROOT / "tools/soundtrack.py")
                 identity.extend([self.brief.get("title_overrides"), CFG["render"].get("music_below_voice_db")])
         if uses_model:

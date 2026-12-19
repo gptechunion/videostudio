@@ -2,7 +2,7 @@ import React from 'react';
 import { AbsoluteFill, Audio, Img, staticFile, useCurrentFrame } from 'remotion';
 import '@fontsource/inter/900.css';
 import { Icon } from './icons';
-import { NarratedMovie } from './narrated';
+import { narratedScene } from './narrated';
 
 type Scene = {
   id: string;
@@ -21,6 +21,7 @@ type Scene = {
   thumbnails?: boolean;
   threshold?: boolean;
   composition?: number;
+  subscribe?: boolean;
   entrance?: 'lift' | 'slide' | 'unfold';
   accent?: string;
   circle?: { x: number; y: number; radius: number; stroke: number };
@@ -295,6 +296,7 @@ function list(s: Scene, t: number) {
                   ? 'translateX(' + (i % 2 ? 1 : -1) * (1 - p) * 290 + 'px)'
                   : transform(94 * (1 - p), steps ? (i % 2 ? 3 : -3) : 0),
               borderRadius: 38,
+              color: steps && color === pink ? white : ink,
               background: steps ? color : slip ? (i === s.labels.length - 1 ? lime : white) : '#f6f6f6',
               borderTop: slip ? '4px dashed #aaa' : undefined,
             })}
@@ -337,7 +339,7 @@ function list(s: Scene, t: number) {
 }
 
 function outro(s: Scene, t: number) {
-  const subscribe = /подпиш|подписыва/i.test(s.title);
+  const subscribe = s.subscribe || /подпиш|подписыва/i.test(s.title);
   return (
     <>
       {s.composition === 1 ? (
@@ -403,7 +405,7 @@ function outro(s: Scene, t: number) {
 function header(s: Scene, t: number, flipped: boolean, bg: string) {
   const left = s.composition === 1 && !s.threshold;
   const top = flipped ? 968 : 184;
-  const accent = bg === white ? s.accent || pink : ink;
+  const accent = bg === white ? s.accent || pink : bg === pink ? white : ink;
   const label = left ? 546 : 540;
   return (
     <>
@@ -510,6 +512,7 @@ function timeline(s: Scene, t: number) {
                 ...Center,
                 borderRadius: '50%',
                 background: [orange, lime, pink][i],
+                color: i === 2 ? white : ink,
                 fontSize: 95,
                 fontWeight: 900,
                 transform: transform(0, 0, pop(a)),
@@ -577,7 +580,7 @@ function scene(s: Scene, t: number, i: number) {
   const area = flip ? 555 : 1200;
   const accent = s.accent || orange;
   return (
-    <AbsoluteFill style={{ background: bg }}>
+    <AbsoluteFill style={{ background: bg, color: bg === pink ? white : ink }}>
       {main && (
         <>
           {flip ? (
@@ -670,16 +673,22 @@ function transition(s: Scene, dt: number) {
 
 export const Editorial: React.FC<{ plan: EditorialPlan }> = ({ plan }) => {
   const f = useCurrentFrame();
-  if (plan.narrated) return <NarratedMovie plan={plan}/>;
   const i = plan.scenes.findIndex((s) => s.endFrame > f);
   const active = plan.scenes[i];
-  const boundary = plan.scenes.find((s) => s.startFrame > 0 && Math.abs(s.startFrame - f) < plan.fps * 0.32);
+  const t = (f - active.startFrame) / plan.fps;
+  const duration = (active.endFrame - active.startFrame) / plan.fps;
+  const boundary = plan.scenes.find((s) =>
+    (!plan.narrated || s.subscribe) && s.startFrame > 0 && Math.abs(s.startFrame - f) < plan.fps * 0.32);
+  // Reuse the coffee film's exact outro and iris. Fit the click inside short spoken calls.
+  const shot = !plan.narrated ? scene(active, t, i)
+    : active.subscribe ? outro(active, Math.max(t, 2.7 * t / duration))
+    : narratedScene(active, i === 0 ? 1 : t + .06);
   return (
     <AbsoluteFill
       style={{ background: white, fontFamily: 'Inter', color: ink, fontWeight: 900, overflow: 'hidden' }}
     >
       {plan.soundtrack === 'music' && <Audio src={staticFile('score.wav')} />}
-      {scene(active, (f - active.startFrame) / plan.fps, i)}
+      {shot}
       {boundary && transition(boundary, (f - boundary.startFrame) / plan.fps)}
     </AbsoluteFill>
   );

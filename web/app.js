@@ -262,7 +262,7 @@ function showProject(data){
       const jump=button('',()=>{if(video){video.pause();video.currentTime=s.start+.42;if(matchMedia('(max-width:790px)').matches)video.scrollIntoView({block:'center'});}},'jump',!video);
       jump.append(el('span',{},when(s.start)),el('strong',{},name.replaceAll('*','')));
       const row=el('div',{className:'shot'},jump);
-      if(!busy) row.append(button('Заголовок',()=>revise('title',s.id),'link'),button('Графика',()=>revise('scene',s.id),'link'));
+      if(!busy && s.id!=='cta') row.append(button('Заголовок',()=>revise('title',s.id),'link'),button('Графика',()=>revise('scene',s.id),'link'));
       rows.append(row);
     });
     if(video){

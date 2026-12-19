@@ -1,12 +1,13 @@
 import React from 'react';
-import {AbsoluteFill, Audio, Img, staticFile, useCurrentFrame} from 'remotion';
+import {AbsoluteFill, Img, staticFile} from 'remotion';
 import {Icon} from './icons';
-import {EditorialPlan} from './editorial';
+import type {EditorialPlan} from './editorial';
 
 type Shot = EditorialPlan['scenes'][number];
 const ink = '#0b0b0d';
 const paper = '#fff';
 const colors = ['#ff368b', '#b6ef43', '#ff8a00'];
+const textOn = (background?:string) => background===colors[0] ? paper : ink;
 const clamp = (v:number) => Math.min(1, Math.max(0, v));
 const ease = (t:number) => 1 - Math.pow(1 - clamp(t), 4);
 const center: React.CSSProperties = {display:'flex', alignItems:'center', justifyContent:'center', textAlign:'center'};
@@ -50,7 +51,11 @@ function copy(value:string,w:number,h:number,max:number,weight=900,marker='#b6ef
     offset+=line.length+1;
     const from=Math.max(0,left), to=Math.min(line.length,left+marked[1].length);
     if(from>=to)return line;
-    return <>{line.slice(0,from)}<span style={{background:'linear-gradient(transparent 78%, '+marker+' 78%, '+marker+' 93%, transparent 93%)'}}>{line.slice(from,to)}</span>{line.slice(to)}</>;
+    // On pink, keep the white underline clear of the white glyphs.
+    const underline: React.CSSProperties=marker===paper
+      ? {textDecoration:'underline',textDecorationThickness:'.045em',textUnderlineOffset:'.075em'}
+      : {background:'linear-gradient(transparent 78%, '+marker+' 78%, '+marker+' 93%, transparent 93%)'};
+    return <>{line.slice(0,from)}<span style={underline}>{line.slice(from,to)}</span>{line.slice(to)}</>;
   };
   return <div style={{fontWeight:weight,fontSize:size,letterSpacing:weight===900?'-.045em':'-.015em',
     lineHeight:1.09,textAlign:'center',whiteSpace:'nowrap'}}>
@@ -83,6 +88,7 @@ function Diagram({s,t}:{s:Shot;t:number}) {
     {s.labels.map((label,i)=>{
       const a=ease((t-.09*i)/.32);
       return <div key={i} style={{width:'100%',boxSizing:'border-box',background:steps?colors[i]:paper,
+        color:steps?textOn(colors[i]):ink,
         border:steps?'none':'5px solid '+ink,borderRadius:38,padding:'24px 36px',opacity:a,
         transform:'scale('+(.92+.08*a)+')'}}>
         <div style={{...center,justifyContent:'space-between',minHeight:86}}>
@@ -98,32 +104,21 @@ function Diagram({s,t}:{s:Shot;t:number}) {
   </div>;
 }
 
-function scene(s:Shot,t:number) {
+export function narratedScene(s:Shot,t:number) {
   const question=s.layout==='question', stat=s.layout==='stat';
   const chart=['bars','receipt','steps'].includes(s.layout);
   const a=ease(t/.28);
-  return <AbsoluteFill style={{background:question?s.accent:paper,color:ink,fontFamily:'Inter, sans-serif'}}>
+  const background=question?s.accent:paper;
+  return <AbsoluteFill style={{background,color:textOn(background),fontFamily:'Inter, sans-serif'}}>
     <div style={{...region(s.detail?418:474,896,344),opacity:a,transform:'scale('+(.94+.06*a)+')'}}>
       {copy(s.title,896,344,146,900,question?paper:'#b6ef43')}
     </div>
     {s.detail && <div style={{...region(702,852,184),opacity:ease((t-.04)/.26)}}>
       {copy(s.detail,852,184,62,500)}
     </div>}
-    {stat ? <div style={{...region(1152,892,456),borderRadius:72,background:s.accent,
+    {stat ? <div style={{...region(1152,892,456),borderRadius:72,background:s.accent,color:textOn(s.accent),
         opacity:a,transform:'scale('+(.81+.19*ease(t/.38))+')'}}>
         {copy(s.numbers[0],804,358,260)}
       </div> : chart ? <Diagram s={s} t={t}/> : <ObjectArt s={s} t={t}/>}
-  </AbsoluteFill>;
-}
-
-export function NarratedMovie({plan}:{plan:EditorialPlan}) {
-  const f=useCurrentFrame();
-  const i=plan.scenes.findIndex(s=>s.endFrame>f);
-  const current=plan.scenes[i];
-  const t=i===0?1:(f-current.startFrame)/plan.fps;
-  // Incoming cut is never empty. No lateral camera motion or decorative wipes.
-  return <AbsoluteFill>
-    <Audio src={staticFile('score.wav')}/>
-    {scene(current,t+.06)}
   </AbsoluteFill>;
 }

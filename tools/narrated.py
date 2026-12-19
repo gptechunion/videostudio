@@ -106,6 +106,37 @@ def validate_titles(result, rows):
     return verify(result, rows, "board", 0)
 
 
+def subscription_outro(plan, words):
+    """Use the author's final call to subscribe, never an inferred marketing line."""
+    last = plan["scenes"][-1]
+    source = last["source"]
+    cue = re.search(
+        r"(?:^|[.!?…]\s+)(?:(?:и|а ещё|так что|поэтому|пожалуйста|тогда|обязательно)[, ]+\s*)*"
+        r"(?:подпишись|подпишитесь|подписывайся|подписывайтесь|"
+        r"не забуд(?:ь|ьте)\s+подписаться)\b", source, re.I)
+    if not cue or NUMBER.search(source[cue.start():]):
+        return
+    if cue.start():
+        # Very short closing sentences can be joined to the previous scene.
+        # Retain the previous shot until the actual request is spoken.
+        fps = plan["fps"]
+        start = next((round(w["start"] * fps) for w in reversed(words)
+                      if letters(w["text"]) in {"подпишись", "подпишитесь", "подписывайся",
+                                                "подписывайтесь", "подписаться"}), None)
+        if start is None or min(start-last["startFrame"], last["endFrame"]-start) < .85*fps:
+            return
+        split = cue.start()+1
+        last.update(endFrame=start, source=source[:split].strip())
+        if re.search(r"подпиш|подписыва", last["detail"], re.I) and not NUMBER.search(last["detail"]):
+            last["detail"] = ""
+        last = dict(id="cta", source=source[split:].strip(), startFrame=start, endFrame=plan["durationFrames"])
+        plan["scenes"].append(last)
+    last.pop("circle", None)
+    last.update(layout="cta", subscribe=True, title="Подпишитесь", detail="", icon="check",
+                labels=[], numbers=[], ratios=[], photo=0, accent="#b6ef43", composition=0,
+                entrance="unfold", transition="iris")
+
+
 class Narrated(Editorial):
     def board(self, dest):
         audio = read(self.file("voice", "audio_analysis.json"))
@@ -182,6 +213,12 @@ class Narrated(Editorial):
                     and re.search("продаж|выручк", row["source"], re.I)):
                 row["icon"] = "growth"
             row["accent"] = ["#ff368b", "#b6ef43", "#ff8a00"][(i + self.brief.get("take", 0)) % 3]
+        subscription_outro(plan, read(self.file("voice", "audio_analysis.json"))["words"])
+        last = plan["scenes"][-1]
+        if last.get("subscribe"):
+            title = self.brief.get("title_overrides", {}).get(last["id"])
+            if title:
+                last["title"] = title.replace("*", "")
         for i in range(1, len(self.brief["photos"]) + 1):
             shutil.copyfile(self.root / f"photo-{i}.png", dest / f"photo-{i}.png")
         save(dest / "plan.json", plan)

@@ -94,11 +94,14 @@ def check_circle(image, spec):
         raise ValueError("Лишняя деталь снаружи круга")
 
 
-def check_title_zone(image):
+def check_title_zone(image, *, white=False, outro=False):
     """Measure ink in the dedicated title band of a centered narrated frame."""
     import numpy as np
-    pixels = np.asarray(image.crop((0, 230, image.width, 600)).convert("L"))
-    y, x = np.where(pixels < 55)
+    top, bottom = (850, 1188) if outro else (230, 600)
+    pixels = np.asarray(image.crop((0, top, image.width, bottom)).convert("L"))
+    if white and np.count_nonzero(pixels < 65) > 24:
+        raise ValueError("На розовом фоне допустим только белый текст")
+    _, x = np.where(pixels > 225 if white else pixels < 55)
     if x.size < 50:
         raise ValueError("Не виден заголовок")
     margin = min(int(x.min()), image.width - 1 - int(x.max()))
@@ -136,7 +139,16 @@ def contact_sheet(plan, dest, cancelled):
                 entry = {"id":scene["id"], "frame":frame, "phase":["enter","read","hold"][j]}
                 if plan.get("narrated") and j == 1:
                     try:
-                        entry["heading"] = check_title_zone(image)
+                        pink = scene.get("accent") == "#ff368b"
+                        entry["heading"] = check_title_zone(
+                            image, white=pink and scene["layout"] == "question",
+                            outro=scene.get("subscribe", False))
+                        if pink and scene["layout"] in ("question", "stat"):
+                            bounds = (92, 245, 988, 800) if scene["layout"] == "question" else (138, 975, 942, 1330)
+                            histogram = image.crop(bounds).convert("L").histogram()
+                            if sum(histogram[:65]) > 24 or sum(histogram[225:]) < 50:
+                                raise ValueError("На розовом фоне нужен белый текст")
+                            entry["pinkText"] = "white"
                     except ValueError as exc:
                         issues.append(f"{scene['id']} ({frame}) {exc}")
                 if scene.get("layout") == "question":

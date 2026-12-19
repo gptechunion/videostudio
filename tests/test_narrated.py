@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 import orchestrator as cli
 import web_app
 from studio import ENV, read
-from tools.narrated import spoken_beats, validate_titles
+from tools.narrated import spoken_beats, subscription_outro, validate_titles
 from tools.render import check_title_zone
 from tools.soundtrack import mix_score
 
@@ -132,6 +132,67 @@ class NarratedTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "центрирование"):
             check_title_zone(image)
 
+    def test_white_type_on_pink(self):
+        frame = Image.new("RGB", (1080, 1920), "#ff368b")
+        draw = ImageDraw.Draw(frame)
+        draw.rectangle((200, 351, 879, 481), fill="white")
+        self.assertEqual(check_title_zone(frame, white=True)["centerOffset"], 0)
+        draw.rectangle((225, 372, 301, 422), fill="black")
+        with self.assertRaisesRegex(ValueError, "белый"):
+            check_title_zone(frame, white=True)
+
+    def test_outro_only_for_an_explicit_request(self):
+        for source in ("Подпишитесь, чтобы узнать больше.", "Подписывайтесь!",
+                       "Не забудь подписаться.", "И подпишись на канал."):
+            plan = dict(scenes=[dict(source=source, id="s12", layout="focus", detail="Лишний текст")])
+            subscription_outro(plan, [])
+            shot = plan["scenes"][0]
+            self.assertEqual(shot["layout"], "cta")
+            self.assertEqual(shot["title"], "Подпишитесь")
+            self.assertEqual(shot["detail"], "")
+            self.assertEqual(shot["icon"], "check")
+            self.assertTrue(shot["subscribe"])
+        for source in ("Подписка стоит $10.", "Не подписывайтесь на рекламу.",
+                       "Подпишите договор.", "Подпишитесь за $10.", "Как влияют бренды?"):
+            plan = dict(scenes=[dict(source=source, layout="focus")])
+            subscription_outro(plan, [])
+            self.assertEqual(plan["scenes"][0]["layout"], "focus")
+
+    def test_merged_subscription_uses_spoken_cue(self):
+        row = dict(id="s01", layout="stat", source="Итог $45. Подпишитесь!",
+                   startFrame=0, endFrame=96, numbers=["$45"], detail="")
+        plan = dict(scenes=[row], durationFrames=96, fps=24)
+        subscription_outro(plan, [dict(text="Подпишитесь", start=2.5)])
+        first, outro = plan["scenes"]
+        self.assertEqual(first["numbers"], ["$45"])
+        self.assertEqual(first["source"], "Итог $45.")
+        self.assertEqual((first["endFrame"], outro["startFrame"], outro["endFrame"]), (60, 60, 96))
+
+    @unittest.skipUnless(os.environ.get("VS_RENDER_TEST") == "1", "requires Chromium")
+    def test_coffee_outro_render(self):
+        phrase = "Подпишитесь, чтобы узнать больше."
+        def model(role, instructions, inputs, schema, usage):
+            if role == "board":
+                return {"scenes": [dict(id="s01", title="Подробнее", detail=phrase)]}
+            if role == "sound":
+                return {"segments": [dict(text=phrase, pause="none")]}
+            return generate(role, instructions, inputs, schema, usage)
+        def voice(*args):
+            synthesize(*args)
+            return [dict(text=w, start=.3+i*.8, end=.75+i*.8) for i, w in enumerate(phrase.split())]
+        with patch.dict(ENV, {"VS_BROWSER_PATH": os.environ.get("VS_TEST_BROWSER", "")}), \
+                patch("pipeline.azure_foundry.generate", side_effect=model), \
+                patch("pipeline.azure_speech.synthesize", side_effect=voice):
+            pid = web_app.create_project(dict(mode="script", content=phrase, fps=12, language="ru-RU"))["id"]
+            files = web_app.cli("run", pid)["artifacts"]
+        shot = read(Path(files["plan.json"]))["scenes"][0]
+        self.assertTrue(shot["subscribe"])
+        # A clear area of the button changes from black to white after the cursor click.
+        with Image.open(files["motion.jpg"]) as strip:
+            gray = strip.convert("L")
+            self.assertLess(gray.getpixel((34, 211)), 50)
+            self.assertGreater(gray.getpixel((328+34, 211)), 210)
+
     def test_no_silent_output(self):
         path = self.root / "silent.wav"
         with wave.open(str(path), "wb") as f:
@@ -157,6 +218,7 @@ class NarratedTest(unittest.TestCase):
             self.assertEqual(mix["musicBelowVoiceDb"], 20)
             report = read(Path(files["frames.json"]))
             self.assertEqual(len(report), 6)
+            self.assertEqual(report[1]["pinkText"], "white")
             self.assertEqual(sum("heading" in row for row in report), 2)
             probe = read(Path(files["ffprobe.json"]))
             self.assertEqual({s["codec_type"] for s in probe["streams"]}, {"video", "audio"})
