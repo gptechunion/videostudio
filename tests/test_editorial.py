@@ -107,6 +107,24 @@ class EditorialTest(unittest.TestCase):
                 "new", "--topic", "Тема", "--planner", "local", "--profile", "editorial"
             )
 
+    def test_pasted_header_and_gift(self):
+        from tools.editorial import verify
+        from jsonschema.exceptions import ValidationError
+        source = ("Сценарий «Как Sephora печатает деньги из воздуха» Продолжительность — около 35 секунд. "
+                  "Замечали, как это работает? При покупке от $50 вы получите набор миниатюр в подарок.")
+        pid = self.new(source)
+        state = self.command("run", pid, "--to", "edit")
+        plan = read(Path(state["artifacts"]["plan.json"]))
+        self.assertEqual(len(plan["scenes"]), 2)
+        first, offer = plan["scenes"]
+        self.assertTrue(first["title"].startswith("Замечали"))
+        self.assertNotIn("35 секунд", json.dumps(plan, ensure_ascii=False))
+        self.assertEqual((offer["title"], offer["detail"], offer["numbers"], offer["threshold"]),
+                         ("Подарок", "Набор миниатюр", ["$50"], True))
+        with self.assertRaisesRegex(ValidationError, "шапку"):
+            verify({"scenes": [{"id": first["id"], "title": "Сценарий «Свет»", "detail": ""}]},
+                   [first], "board", 0)
+
     def test_foundry_contract_and_correction(self):
         called = []
 

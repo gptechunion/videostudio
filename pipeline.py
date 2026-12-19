@@ -10,9 +10,11 @@ from jsonschema.exceptions import ValidationError
 
 from providers import azure_foundry, azure_speech
 from studio import CFG, STYLE, prompt, read, save
-from tools.audio_analysis import analysis, captions, check_board, ensure_intro, lead_in, make_ssml, pad_wav, storyboard
+from tools.audio_analysis import analysis, captions, check_board, ensure_intro, lead_in, make_ssml, pad_wav, sentence_starts, storyboard
+from tools.headings import prepare_headings
 from tools.blocks import MONEY, check as check_blocks, finalize, fit, polish, prune
 from tools.render import normalize_for_stt, render
+from tools.script_text import script_body
 from tools.validation import parse_ssml, schema, validate, wav_info
 
 ROLES = {"script": "scriptwriter", "concept": "director", "sound": "sound-director",
@@ -82,7 +84,12 @@ class Production:
     def script(self, dest):
         mode = self.brief["mode"]
         if mode == "topic":
-            data = self.model("script", topic=self.brief["topic"], language=self.brief["language"])
+            def clean(result):
+                try:
+                    return {"text": script_body(result["text"])}
+                except ValueError as exc:
+                    raise ValidationError(str(exc)) from exc
+            data = self.model("script", check=clean, topic=self.brief["topic"], language=self.brief["language"])
         elif mode == "audio":
             wav = self.root / self.brief["input"]
             with tempfile.TemporaryDirectory(dir=dest) as tmp:
@@ -94,7 +101,7 @@ class Production:
             data = {"text": " ".join(w["text"] for w in words)}
         else:
             raw = (self.root / self.brief["input"]).read_text("utf-8-sig")
-            data = {"text": parse_ssml(raw) if mode == "ssml" else raw.strip()}
+            data = {"text": parse_ssml(raw) if mode == "ssml" else script_body(raw)}
         save(dest / "script.json", validate(schema("script"), data))
 
     def concept(self, dest):
@@ -149,7 +156,16 @@ class Production:
     def board(self, dest):
         audio = read(self.file("voice", "audio_analysis.json"))
         script = read(self.file("script", "script.json"))
-        decisions = self.model("board", check=lambda r: check_board(r, audio["words"], script["text"]), trace=dest, audio=audio, concept=read(self.file("concept", "visual_concept.json")),
+        words = audio["words"]
+        # Speech can report the same phrase end for several words. Use actual cuts for
+        # minimum shot length and SRT, keeping raw provider boundaries in the voice stage.
+        for current, following in zip(words, words[1:]):
+            if current["start"] < following["start"]:
+                current["end"] = min(current["end"], following["start"])
+        opens = sentence_starts(words, script["text"])
+        def check(result):
+            return check_board(prepare_headings(result, words, opens), words, script["text"])
+        decisions = self.model("board", check=check, trace=dest, audio=audio, concept=read(self.file("concept", "visual_concept.json")),
                                script=script, direction=self.brief.get("direction"))
         save(dest / "storyboard.json", storyboard(decisions, audio, self.brief["fps"], script["text"]))
         (dest / "captions.srt").write_text(captions(audio["words"]), encoding="utf-8")
@@ -197,5 +213,10 @@ class Production:
             plan = finalize(read(edit / "storyboard.json"), read(edit / "blocks.json"), words)
         else:
             plan = read(self.file("edit", "plan.json"))
+        for scene in plan["scenes"]:
+            title = self.brief.get("title_overrides", {}).get(scene["id"])
+            if title:
+                scene["title"] = title
+                scene["events"] = [{"frame": scene["startFrame"], "action": "title", "text": title}]
         save(dest / "plan.json", plan)
         render(plan, self.file("voice", "voiceover.wav"), dest, self.cancelled)

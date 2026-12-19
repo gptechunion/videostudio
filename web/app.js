@@ -174,8 +174,13 @@ function showProject(data) {
     }
     work.append(script);
   }
-  if (data.scenes.length && data.brief.planner !== "local") work.append(el("div", {},
-    button("Переделать сцену", () => revise("scene"), "", busy || stopped)));
+  if (data.scenes.length && data.brief.planner !== "local") {
+    const edits = el("div", {className: "toolbar"},
+      button("Переделать сцену", () => revise("scene"), "", busy || stopped));
+    if (data.brief.profile !== "editorial") edits.append(
+      button("Изменить заголовок", () => revise("title"), "", busy || stopped));
+    work.append(edits);
+  }
 
   const preview = el("section", {className: "panel stack"}, el("h2", {}, "Предпросмотр"));
   const video = data.artifacts.includes("video.mp4");
@@ -229,11 +234,18 @@ function revise(kind) {
   reviseAction = kind;
   const form = $("#revise-form");
   const scene = kind === "scene";
-  $("#revise-title").textContent = scene ? "Переделать сцену" : "Изменить сценарий";
-  $("#revise-label").textContent = scene ? "Что изменить" : "Новый текст";
-  $("#scene-field").hidden = !scene;
-  form.elements.scene.replaceChildren(...project.scenes.filter(id=>id!=="cta").map((id) => option(id, id+" · "+project.scene_titles[id])));
-  form.elements.text.value = scene ? "" : project.script;
+  const title = kind === "title";
+  $("#revise-title").textContent = title ? "Изменить заголовок" : scene ? "Переделать сцену" : "Изменить сценарий";
+  $("#revise-label").textContent = title ? "До 5 слов и 44 знаков. Выделите *главное* звёздочками. Очистите для сброса." :
+    scene ? "Что изменить" : "Новый текст";
+  $("#scene-field").hidden = !scene && !title;
+  form.elements.scene.replaceChildren(...project.scenes.filter(id=>id!=="cta").map((id) =>
+    option(id, id+" · "+project.scene_titles[id].replaceAll("*",""))));
+  form.elements.text.required = !title;
+  form.elements.scene.onchange = () => {
+    form.elements.text.value = title ? project.scene_titles[form.elements.scene.value] : scene ? "" : project.script;
+  };
+  form.elements.scene.onchange();
   $("#revise-dialog").showModal();
 }
 
@@ -415,10 +427,11 @@ onSubmit("#create-form", async (form) => {
 });
 onSubmit("#revise-form", async (form) => {
   const value = form.elements.text.value.trim();
-  if (!value) throw new Error("Введите текст.");
-  const fields = reviseAction === "scene" ? {scene: form.elements.scene.value, note: value} : {script: value};
+  if (!value && reviseAction !== "title") throw new Error("Введите текст.");
+  const fields = reviseAction === "set-script" ? {script: value} : {scene: form.elements.scene.value, note: value};
   await action(reviseAction, fields);
   $("#revise-dialog").close();
+  if (reviseAction === "title") notice("Заголовок сохранён. Для сборки ролика нажмите «Запустить».");
 });
 $("#prompt-text").oninput = promptStatus;
 $("#edit-tab").onclick = () => promptTab(false);

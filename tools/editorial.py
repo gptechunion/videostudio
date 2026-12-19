@@ -10,15 +10,18 @@ from PIL import Image, ImageOps
 
 from pipeline import Production
 from studio import read, save
+from tools.audio_analysis import plain
 from tools.direction import direct
 from tools.render import render
 from tools.score import score
+from tools.script_text import check_copy
 
 NUMBER = re.compile(
     r"[+−-]?[$€₽£]?\d+(?:[.,]\d+)?(?:[ \u00a0]?(?:%|₽|€|\$|км|мин|час|кг|руб|сум|млн|млрд|градусов|мс|м|г|л|с)\b|[ \u00a0]?[%₽€$])?",
     re.IGNORECASE,
 )
 ICONS = {
+    "gift": r"\b(?:подар(?:ок|к\w*)|бесплатн\w*)\b",
     "coffee": "коф|чай|капучино",
     "burger": "бургер|биг мак|комбо",
     "phone": "телефон|смартфон|экран",
@@ -91,6 +94,10 @@ def local_text(part):
     )
     while split > 1 and len(" ".join(words[:split])) > 42:
         split -= 1
+    while split > 1 and words[split - 1].casefold() in {
+        "в", "на", "у", "за", "с", "из", "и", "не", "от", "до", "по", "к", "для", "вы", "мы", "что",
+    }:
+        split -= 1
     return {"title": " ".join(words[:split]), "detail": " ".join(words[split:])}
 
 
@@ -153,6 +160,7 @@ def verify(result, rows, stage, photos):
     for item, row in zip(decisions, rows):
         nums = NUMBER.findall(row["source"])
         if stage == "board":
+            check_copy(item["title"], item["detail"])
             if (
                 not item["title"].strip()
                 or NUMBER.findall(item["title"] + " " + item["detail"]) != nums
@@ -162,6 +170,7 @@ def verify(result, rows, stage, photos):
                 )
         else:
             layout, labels = item["layout"], item["labels"]
+            check_copy(*labels)
             if item["photo"] > photos or any(
                 NUMBER.search(x) or not x.strip() for x in labels
             ):
@@ -228,7 +237,7 @@ class Editorial(Production):
         return output
 
     def board(self, dest):
-        parts = beats(read(self.file("script", "script.json"))["text"])
+        parts = beats(plain(read(self.file("script", "script.json"))["text"]))
         if self.brief["planner"] == "foundry":
             decisions = self.propose(
                 "board",
@@ -302,8 +311,15 @@ class Editorial(Production):
                 if self.brief["planner"] == "local":
                     # The animated value completes the headline if it ends a short sentence.
                     before, after = row["source"].split(row["numbers"][0], 1)
-                    if before.strip() and len(before) <= 38 and not after.strip(" .!"):
-                        row.update(title=before.strip(), detail="")
+                    offer = re.fullmatch(
+                        r"\s*(?:вы\s+)?получ(?:ите|аете)\s+(.+?)\s+в подарок[.!]?", after, re.I
+                    )
+                    if offer and before.strip().casefold() == "при покупке от":
+                        item = offer[1]
+                        row.update(title="Подарок", detail=item[:1].upper() + item[1:],
+                                   labels=["Покупка от"], threshold=True)
+                    elif before.strip() and not after.strip(" .!"):
+                        row.update(**local_text({"source": before.strip()}))
             if (
                 row["layout"] == "receipt"
                 and photos == len(row["labels"])

@@ -213,6 +213,83 @@ class StudioTest(unittest.TestCase):
             ["Бургер", "стоит", "шесть", "а", "кассир", "стоит", "рядом"])]
         self.assertNotIn("́", " ".join(c["text"] for c in subtitles(words, text, 60, 200)))
 
+    def test_contextual_price_stress(self):
+        from tools.audio_analysis import make_ssml, plain
+        from xml.etree import ElementTree as ET
+        text = "Эффект нулевой цены. Цены выросли. Ниже цены. Ваши цены́. Полной це́ны. Сравним цены."
+        raw = make_ssml(text, [{"text": text}], "ru-RU", CFG["voices"]["ru-RU"])
+        self.assertEqual(parse_ssml(raw), plain(text))
+        phones = ET.fromstring(raw).findall(".//{*}phoneme")
+        self.assertEqual([p.get("ph") for p in phones],
+                         ["t͡sɨˈnɨ", "ˈt͡sɛnɨ", "t͡sɨˈnɨ", "t͡sɨˈnɨ", "ˈt͡sɛnɨ"])
+        self.assertNotIn("phoneme", make_ssml(text, [{"text": text}], "en-US", CFG["voices"]["ru-RU"]))
+
+    def test_script_header_and_revision(self):
+        from tools.script_text import script_body
+        header = "Сценарий «Как Sephora печатает деньги из воздуха» Продолжительность — около 35 секунд."
+        for prefix in (header, '### Сценарий "Новая история"\n**Длительность:** 35 сек.'):
+            self.assertEqual(script_body(prefix + "\n\n" + TEXT), TEXT)
+        for line in ("Сценарий «Свет» стал фильмом.", "Продолжительность дня выросла на 35 секунд.",
+                     "Сначала свет.\nДлительность — 35 секунд."):
+            self.assertEqual(script_body(line), line)
+        with self.assertRaises(ValueError):
+            script_body(header)
+        pid = self.command("new", "--topic", "Свет", "--review", "script")["id"]
+        with patch("pipeline.azure_foundry.generate", return_value={"text": header + " " + TEXT}):
+            state = self.command("run", pid)
+        self.assertEqual(read(Path(state["artifacts"]["script.json"]))["text"], TEXT)
+        self.command("approve", pid, "script")
+        revision = self.projects / "input.txt"
+        revision.write_text(header + "\n" + TEXT, encoding="utf-8")
+        self.command("set-script", pid, str(revision))
+        state = self.command("run", pid)
+        self.assertEqual(state["status"], "awaiting_approval")
+        self.assertEqual(state["brief"]["title"], TEXT)
+        self.assertEqual(read(Path(state["artifacts"]["script.json"]))["text"], TEXT)
+
+    def test_headings_and_card_focus(self):
+        from tools.headings import accent_title, prepare_headings, ground_titles
+        from tools.blocks import finalize, check
+        from jsonschema.exceptions import ValidationError
+        text = "И тут предложение При покупке от $50 в подарок До подарка $12 Теперь ваш чек $53"
+        words = [{"text": t, "start": i * .5, "end": i * .5 + .4} for i, t in enumerate(text.split())]
+        scenes = [{"firstWord": i, "title": title} for i, title in
+                  [(0, "Предложение"), (3, "От $50"), (9, "Всего двенадцать"), (12, "Добавленный продукт")]]
+        prepare_headings({"scenes": scenes}, words, [0, 3, 9, 12])
+        ground_titles(scenes, words)
+        self.assertEqual([(s["firstWord"], s["title"]) for s in scenes],
+                         [(0, "Подарок за покупку"), (9, "До подарка"), (12, "Ваш чек")])
+        self.assertEqual(accent_title("Эффект *нулевой* цены", "эффектом нулевой цены"), "Эффект *нулевой* цены")
+        self.assertEqual(accent_title("Ваш **чек", "ваш чек"), "Ваш *чек*")
+        scene = dict(scenes[0], id="s1", startFrame=0, endFrame=108, lastWordExclusive=9, voice=text)
+        card = {"title": "Подарок", "rows": [{"type": "icon", "icon": "gift"}]}
+        blocks = [{"type": "cards", "items": [card]}]
+        finalize({"scenes": [scene], "fps": 24}, {"s1": blocks}, words)
+        self.assertEqual(scene["title"], "*Подарок* за покупку")
+        self.assertEqual(card["lit"], [[96, 108]])
+        card["title"] = "Сценарий «Свет»"
+        with self.assertRaisesRegex(ValidationError, "шапку"):
+            check({"scenes": [{"id": "s1", "blocks": blocks}]}, [{"id": "s1"}])
+
+    def test_shared_speech_end_and_rounded_chart(self):
+        from tools.blocks import finalize
+        pid = self.command("new", "--topic", "Свет")["id"]
+        # Some providers report the end of the whole sentence for each word.
+        with patch(__name__ + ".WORDS", [dict(word, end=2.85) for word in WORDS]):
+            state = self.command("run", pid, "--to", "board")
+        srt = Path(state["artifacts"]["captions.srt"]).read_text("utf-8")
+        self.assertIn("00:00:00,150 --> 00:00:00,600", srt)
+        self.assertIn("00:00:00,600 --> 00:00:01,000", srt)
+        self.assertEqual(read(Path(state["artifacts"]["audio_analysis.json"]))["words"][0]["end"], 2.85)
+        scene = dict(id="s1", title="Больше выручки", voice="Почти на 40% больше выручки",
+                     firstWord=0, lastWordExclusive=5, startFrame=0, endFrame=60)
+        words = [{"text": t, "start": i / 3} for i, t in enumerate(scene["voice"].split())]
+        bar = {"type": "bars", "items": [{"value": 38, "label": "Было"}, {"value": 53, "label": "Стало"}],
+               "delta": {"value": 40, "suffix": "%", "prefix": "+"}}
+        finalize({"scenes": [scene], "fps": 24}, {"s1": [bar]}, words)
+        self.assertEqual(bar["delta"]["qualifier"], "Почти")
+        self.assertTrue(bar["delta"]["exact"])
+
     def test_subtitles_and_ssml_silence(self):
         from tools.audio_analysis import make_ssml, storyboard, subtitles
         words = [{"text": t, "start": i * .4, "end": i * .4 + .3} for i, t in enumerate(
@@ -261,6 +338,24 @@ class StudioTest(unittest.TestCase):
             with self.assertRaises(cli.Timeout):
                 self.command("run", pid)
 
+    def test_local_heading_override(self):
+        pid = self.command("new", "--topic", "Свет")["id"]
+        first = self.command("run", pid, "--to", "edit")
+        for scene, text in [("s3", "Свет"), ("s1", "$35"), ("s1", "*Свет"), ("s1", "Сценарий «Свет»")]:
+            with self.assertRaises(ValueError):
+                self.command("title", pid, scene, text)
+        with patch("pipeline.render"):
+            self.command("title", pid, "--", "s1", "Как устроен *свет*?")
+            state = self.command("run", pid)
+            self.assertEqual(state["usage"], first["usage"])
+            self.assertEqual(state["done"]["edit"], first["done"]["edit"])
+            plan = read(Path(state["artifacts"]["plan.json"]))
+            self.assertEqual(plan["scenes"][0]["title"], "Как устроен *свет*?")
+            self.assertEqual(plan["scenes"][0]["events"][0]["text"], "Как устроен *свет*?")
+            self.command("title", pid, "s1", "")
+            reset = self.command("run", pid)
+            self.assertEqual(read(Path(reset["artifacts"]["plan.json"]))["scenes"][0]["title"], "Свет")
+
     def test_resume_stale_worker(self):
         pid = self.command("new", "--topic", "Свет")["id"]
         first = self.command("run", pid, "--to", "script")
@@ -285,6 +380,8 @@ class StudioTest(unittest.TestCase):
             self.assertEqual(video["avg_frame_rate"], "30/1")
             self.assertAlmostEqual(float(video["duration"]), 3.0, places=2)
             self.assertEqual(int(video["nb_frames"]), 3 * 30)
+            self.assertEqual(len(read(Path(st["artifacts"]["frames.json"]))), 6)
+            self.assertIn("grid.jpg", st["artifacts"])
 
     def test_reject_external_ssml(self):
         with self.assertRaises(ValueError):

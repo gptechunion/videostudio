@@ -3,6 +3,9 @@ import json
 import re
 
 from jsonschema.exceptions import ValidationError
+from studio import CFG
+from tools.script_text import check_copy
+from tools.headings import accent_title, stems
 
 CHILD_TYPES = {"row": {"stat", "icon", "dots", "text", "meter", "list"},
                "cards": {"stat", "dots", "meter", "text", "bars", "icon"},
@@ -202,6 +205,7 @@ def check_block(block, where, parent=None):
     if kind in ("meter",) and not isinstance(block["value"], (int, float)):
         _fail(where, "value должно быть числом")
     for node in _walk(block):
+        check_copy(*(node.get(field) for field in ("title", "text", "label", "caption", "suffix", "prefix")))
         for field in ("label", "title", "caption"):
             if re.search(r"[$€₽£]\s*\d|\d\s*[$€₽£%]", str(node.get(field, ""))):
                 _fail(where, f"число в подписи «{node[field]}»: вынеси его в stat (value, prefix), подпись — только слова")
@@ -293,14 +297,55 @@ def _time(node, scene, words, fps, inherited):
             _time(child, scene, words, fps, node["frame"])
 
 
+def _infer_focus(block, scene, words):
+    """Recover missing word cues for named objects, leaving explicit direction alone."""
+    for node in _walk(block):
+        if node.get("focus") or "at" in node:
+            continue
+        label = node.get("title") if node.get("rows") else node.get("label")
+        if not label or len(label.split()) != 1:
+            continue
+        key = stems(label)
+        if key:
+            for i in range(scene["firstWord"], scene["lastWordExclusive"]):
+                if stems(words[i]["text"]) == key:
+                    node["focus"] = [i]
+                    break
+
+
 def finalize(plan, art, words):
     """Attach blocks to storyboard scenes, convert word cues to frames and link keyed objects across scenes."""
+    # Keep a short preposition with the following noun, including its measured onset.
+    captions = plan.get("captions", [])
+    by_frame = {round(w["start"] * plan["fps"]): i for i, w in enumerate(words)}
+    for left, right in zip(captions, captions[1:]):
+        body, _, tail = left["text"].rpartition(" ")
+        i = by_frame.get(right["start"])
+        if (body and tail.casefold() in {"с", "в", "на", "от", "из", "за", "к", "для", "по"} and i
+                and words[i - 1]["text"].casefold() == tail.casefold()):
+            boundary = round(words[i - 1]["start"] * plan["fps"])
+            if left["start"] < boundary < right["start"]:
+                left.update(text=body, end=boundary)
+                right.update(text=tail + " " + right["text"], start=boundary)
     previous, previous_shapes, seen, last = {}, {}, {}, []
     for scene in plan["scenes"]:
+        scene["title"] = accent_title(scene["title"], scene["voice"])
+        if scene.get("events") and scene["events"][0]["action"] == "title":
+            scene["events"][0]["text"] = scene["title"]
         used = set()  # objects of the previous scene that live on in this one
         blocks = _side_by_side(art[scene["id"]])
+        # A stacked icon and number share one caption. Keep it with the number.
+        for a, b in zip(blocks, blocks[1:]):
+            if {a["type"], b["type"]} == {"icon", "stat"} and _same(a.get("label"), b.get("label")):
+                (a if a["type"] == "icon" else b).pop("label")
         for block in blocks:
+            if block.get("type") == "bars" and block.get("delta"):
+                delta = block["delta"]
+                if delta.get("suffix") == "%" and re.search(
+                        rf"\bпочти (?:на )?{re.escape(str(delta.get('value')))}\s*%", scene["voice"], re.I):
+                    delta["qualifier"] = "Почти"
             _on_screen(block)
+            _infer_focus(block, scene, words)
             _time(block, scene, words, plan["fps"], 0)
         _light(blocks, scene, plan["fps"])
         # The graphic zone is never empty: the first visible object (a leaf, not an empty row or card frame)
@@ -381,6 +426,11 @@ def finalize(plan, art, words):
     for scene in plan["scenes"]:
         for block in scene["blocks"]:
             block.pop("_length", None)
+            if CFG["render"].get("exact_amounts", True):
+                for node in _walk(block):
+                    units = node.get("prefix", "") + node.get("suffix", "")
+                    if isinstance(node.get("value"), (float, int)) and re.search(r"[$€₽£%]|руб|сум|доллар|евро", units, re.I):
+                        node["exact"] = True
     return plan
 
 

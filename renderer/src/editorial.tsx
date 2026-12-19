@@ -18,6 +18,7 @@ type Scene = {
   collage?: number[];
   variant?: number;
   thumbnails?: boolean;
+  threshold?: boolean;
   composition?: number;
   entrance?: 'lift' | 'slide' | 'unfold';
   accent?: string;
@@ -398,7 +399,7 @@ function outro(s: Scene, t: number) {
 }
 
 function header(s: Scene, t: number, flipped: boolean, bg: string) {
-  const left = s.composition === 1;
+  const left = s.composition === 1 && !s.threshold;
   const top = flipped ? 968 : 184;
   const accent = bg === white ? s.accent || pink : ink;
   const label = left ? 546 : 540;
@@ -552,7 +553,7 @@ function price(s: Scene, t: number, flip: boolean) {
         )}
         {!variant && marker(t - 0.43, 0, pink, true)}
       </div>
-      {text(s.labels[0] || '', t - 0.56, y + 432, 124, 63)}
+      {text(s.labels[0] || '', t - 0.56, s.threshold ? y - 100 : y + 432, 110, 63)}
     </>
   );
 }

@@ -15,12 +15,15 @@ const NUM = 'Inter Tight, sans-serif';
 const GREEN = '#2FB45A';
 const TINT = '#FCE6D1';
 const LitContext = React.createContext(0);
-// 0..1: how strongly the node is "being spoken about" now (fades in and out over 8 frames).
+// Keep short word cues visible even in 24 fps drafts.
 const useLit = (node: Node) => {
   const f = useCurrentFrame();
+  const {fps} = useVideoConfig();
   const outer = React.useContext(LitContext);
-  const own = ((node.lit ?? []) as number[][]).reduce((m, [s, e]) =>
-    Math.max(m, Math.min(progress(f, s, 8), 1 - progress(f, e - 8, 8))), 0);
+  const own = ((node.lit ?? []) as number[][]).reduce((m, [s, e]) => {
+    const fade = Math.max(1, Math.min(Math.round(fps * 0.13), Math.floor((e - s) / 3)));
+    return Math.max(m, Math.min(progress(f, s, fade), 1 - progress(f, e - fade, fade)));
+  }, 0);
   return Math.max(outer, own);
 };
 const BODY = 'Inter, sans-serif';
@@ -53,7 +56,7 @@ const useCount = (node: Node) => {
   if (typeof node.value !== 'number') return String(node.value ?? '');
   const from = typeof node.from === 'number' ? node.from : node.persist ? node.value : 0;
   const start = opening && node.frame === 0 && !node.persist ? -60 : node.frame ?? 0;
-  const t = progress(f, start, Math.round(fps * 0.7));
+  const t = node.exact ? (f >= start ? 1 : 0) : progress(f, start, Math.round(fps * 0.7));
   // Money with cents reads as $3,50, not $3,5.
   const money = /[$€₽£]/.test(`${node.prefix ?? ''}${node.suffix ?? ''}`) && places(node.value) > 0;
   return format(from + (node.value - from) * t, node.decimals ?? (money ? 2 : Math.min(2, places(node.value))));
@@ -81,10 +84,13 @@ const Stat: React.FC<{node: Node; compact?: boolean}> = ({node, compact}) => {
   const chars = `${node.prefix ?? ''}${typeof node.value === 'number' ? node.value.toFixed(places(node.value) ? 2 : 0) : node.value ?? ''}${node.suffix ?? ''}`.length;
   const v = Math.min(base, Math.floor(Math.min(room, compact ? 230 : 880) / (Math.max(chars, 1) * 0.62)));
   const unknown = typeof node.value === 'string' && /^\?+$/.test(node.value);
+  const leadingLabel = /(?:^|\s)(?:от|до|за)$/i.test(node.label ?? '');
   return <Enter node={node} style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8}}>
     {node.caption && <span style={{fontFamily: BODY, fontWeight: 500, fontSize: l, color: C.ink}}>{node.caption}</span>}
+    {leadingLabel &&
+      <span style={{fontFamily: BODY, fontSize: l, color: C.ink}}>{node.label}</span>}
     <Value node={node} size={v} color={mix(unknown ? '#D0D0D0' : tone(node.color), C.orange, lit)} />
-    {node.label && <span style={{fontFamily: BODY, fontSize: l, color: unknown ? MUTED : C.ink, marginTop: -4}}>{node.label}</span>}
+    {node.label && !leadingLabel && <span style={{fontFamily: BODY, fontSize: l, color: unknown ? MUTED : C.ink, marginTop: -4}}>{node.label}</span>}
   </Enter>;
 };
 
@@ -176,9 +182,13 @@ const Card: React.FC<{item: Node; width: number}> = ({item, width}) => {
   const on = Math.max(item.active ? t : 1 - t, lit);
   return <LitContext.Provider value={lit}><Enter node={item} style={{width, borderRadius: 26, padding: '22px 24px 28px', background: C.white,
     border: `3px solid ${mix(C.border, accent.startsWith('#') ? accent : C.orange, on)}`, display: 'flex', flexDirection: 'column', gap: 18}}>
-    {(item.title || item.icon) && <div style={{display: 'flex', alignItems: 'center', gap: 12, paddingBottom: 14, borderBottom: `2px solid ${C.border}`}}>
+    {(item.title || item.icon) && <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center',
+      justifyContent: 'center', textAlign: 'center', gap: 8, paddingBottom: 14, borderBottom: '2px solid ' + C.border}}>
       {item.icon && <Icon name={item.icon} size={40} color={accent} weight={5} />}
-      <span style={{fontFamily: BODY, fontWeight: 600, fontSize: width < 320 ? 26 : 30, color: mix(C.ink, C.orange, lit)}}>{item.title}</span>
+      {item.title && <span style={{fontFamily: BODY, fontWeight: 600, maxWidth: '100%', overflowWrap: 'anywhere',
+        fontSize: width < 320 ? 26 : width < 500 ? 32 : 42, lineHeight: 1.1,
+        color: mix(C.ink, C.orange, lit)}}>{item.title}</span>}
+      {item.caption && <span style={{fontFamily: BODY, fontSize: width < 320 ? 21 : 26, color: C.ink}}>{item.caption}</span>}
     </div>}
     <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18, minHeight: item.rows ? 0 : 160}}>
       {/* Neighbouring icons are one set of things (a combo on a tray): they stand side by side, not in a column. */}
@@ -209,20 +219,23 @@ const Bars: React.FC<{node: Node; compact?: boolean}> = ({node, compact}) => {
   const items: Node[] = node.items;
   const lit = items.map(item => useLit(item));  // fixed number of items per block: hook order is stable
   const max = node.max ?? Math.max(...items.map(i => i.value), 1);
-  // Word labels ("Бургер") take their own width from the track; single letters keep the full bar length.
-  const label = Math.max(...items.map(i => String(i.label ?? '').length)) * (compact ? 24 : 36) * 0.62;
-  const track = (compact ? 300 : node.delta ? 560 : 760) - Math.max(0, label - (compact ? 26 : 40));
-  return <Enter node={node} style={{display: 'flex', flexDirection: 'column', gap: 18, width: compact ? 340 : 880}}>
+  // Shared baseline and scale. Keep both the units and exact values visible.
+  const width = compact ? 230 : 880;
+  const track = node.delta && !compact ? 550 : width;
+  return <Enter node={node} style={{display: 'flex', flexDirection: 'column', gap: 18, width}}>
     {node.title && <span style={{fontFamily: BODY, fontWeight: 600, fontSize: compact ? 24 : 34, color: C.ink}}>{node.title}</span>}
-    <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between'}}>
+    <div style={{display: 'flex', flexDirection: compact ? 'column' : 'row', alignItems: 'center', justifyContent: 'space-between', gap: 24}}>
       <div style={{display: 'flex', flexDirection: 'column', gap: 18}}>
         {items.map((item, i) => {
           const from = typeof item.from === 'number' ? item.from : item.persist ? item.value : 0;
           const t = progress(f, item.frame ?? 0, Math.round(fps * 0.6));
           const share = Math.max(0, Math.min(1, (from + (item.value - from) * t) / max));
           const color = mix(tone(item.color), C.orange, lit[i]);
-          return <div key={i} style={{display: 'flex', alignItems: 'flex-start', gap: 18, ...pop(f, item.persist ? -10000 : item.frame ?? 0, fps)}}>
-            <span style={{fontFamily: NUM, fontWeight: 700, fontSize: compact ? 24 : 36, color, minWidth: compact ? 26 : 40, marginRight: 8, whiteSpace: 'nowrap'}}>{item.label}</span>
+          return <div key={i} style={{display: 'flex', flexDirection: 'column', width: track, gap: 10, ...pop(f, item.persist ? -10000 : item.frame ?? 0, fps)}}>
+            <div style={{display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12}}>
+              <span style={{fontFamily: NUM, fontWeight: 700, fontSize: compact ? 22 : 38, color, overflowWrap: 'anywhere'}}>{item.label}</span>
+              <Value node={item} size={compact ? 24 : 46} color={color} />
+            </div>
             <div style={{display: 'flex', flexDirection: 'column', gap: 6}}>
               <div style={{width: track, height: compact ? 16 : 30, borderRadius: 16, background: C.soft}}>
                 <div style={{width: track * share, height: '100%', borderRadius: 16, background: color}} />
@@ -238,7 +251,8 @@ const Bars: React.FC<{node: Node; compact?: boolean}> = ({node, compact}) => {
         const value = worded ? {...node.delta, suffix: undefined} : node.delta;
         const color = tone(node.delta.color, C.orange);
         return <Enter node={node.delta} style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4}}>
-          <Value node={value} size={92} color={color} />
+          {node.delta.qualifier && <span style={{fontFamily: BODY, fontSize: compact ? 20 : 32}}>{node.delta.qualifier}</span>}
+          <Value node={value} size={Math.min(compact ? 46 : 92, 430 / (String(value.value).length + 2))} color={color} />
           {worded && <span style={{fontFamily: BODY, fontSize: 28, color}}>{node.delta.suffix}</span>}
         </Enter>;
       })()}
@@ -338,7 +352,8 @@ const IconBlock: React.FC<{node: Node; compact?: boolean}> = ({node, compact}) =
     <div style={{width: box, height: box, borderRadius: box / 2, background: mix(C.soft, TINT, lit), display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
       <Icon name={node.icon} size={box * 0.55} color={mix(tone(node.color), C.orange, lit)} />
     </div>
-    {node.label && <span style={{fontFamily: BODY, fontWeight: 600, fontSize: compact ? 24 : 36, color: C.ink}}>{node.label}</span>}
+    {node.label && <span style={{fontFamily: BODY, fontWeight: 600, textAlign: 'center',
+      fontSize: compact ? 24 : 36, color: mix(C.ink, C.orange, lit)}}>{node.label}</span>}
   </Enter>;
 };
 
@@ -460,10 +475,10 @@ export const estimate = (node: Node, compact = false): number => {
       return Math.min((compact ? 300 : 560) / cols * rows, compact ? 200 : 380, (compact ? 18 : 34) * rows) + (node.label ? 46 : 0); }
     case 'meter': return compact ? 90 : 130;
     case 'tiles': return (node.items.length === 3 ? 243 : 297) + (node.caption ? 100 : 0);
-    case 'cards': return Math.max(...node.items.map((c: Node) => 110 + (c.rows ?? []).reduce((s: number, r: Node, i: number, rows: Node[]) =>
+    case 'cards': return Math.max(...node.items.map((c: Node) => 130 + (c.icon ? 48 : 0) + (c.caption ? 40 : 0) + (c.rows ?? []).reduce((s: number, r: Node, i: number, rows: Node[]) =>
       // Neighbouring icons share one line (the tray), so only the first of them adds height.
       r.type === 'icon' && rows[i - 1]?.type === 'icon' ? s : s + estimate(r, true) + 18 + (r.type === 'icon' && rows[i + 1]?.type === 'icon' ? 28 : 0), 0)));
-    case 'bars': return (node.title ? 52 : 0) + node.items.length * (compact ? 50 : 82);
+    case 'bars': return (node.title ? 52 : 0) + node.items.length * (compact ? 78 : 112) + (compact && node.delta ? 90 : 0);
     case 'equation': return 140;
     case 'receipt': return 120 + node.items.length * 58 + (node.total ? 100 : 0);
     case 'list': return node.items.length * (compact ? 48 : 86);

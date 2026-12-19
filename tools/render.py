@@ -65,7 +65,7 @@ def render(plan, wav, dest, cancelled):
           and (not any(x["codec_type"]=="audio" for x in probe["streams"]) if wav is None else
                any(x["codec_type"] == "audio" and abs(float(x["duration"])-plan["audioSeconds"]) < .12
                   for x in probe["streams"])))
-    if ok and plan.get("profile") == "editorial":
+    if ok:
         contact_sheet(plan,dest,cancelled)
     checklist = (STYLE / "QA.md").read_text("utf-8").splitlines()
     notes = [line.replace("- [ ]", "- [not checked]") for line in checklist if line.startswith("- [ ]")]
@@ -111,6 +111,8 @@ def contact_sheet(plan, dest, cancelled):
     for i, scene in enumerate(scenes):
         start, end = scene["startFrame"], scene["endFrame"]
         frames = [start + round(.85*fps), start + int(.68*(end-start)), end - max(1,round(.5*fps))]
+        if end - start < 2 * fps:
+            frames = [start + int((end - start) * p) for p in (.3, .55, .75)]
         for j, frame in enumerate(frames):
             cancelled()
             cmd = [ffmpeg, "-v", "error", "-ss", str(max(0, (frame-.2)/fps)), "-i", str(dest/"video.mp4"),
@@ -118,7 +120,7 @@ def contact_sheet(plan, dest, cancelled):
             with Image.open(io.BytesIO(subprocess.check_output(cmd,timeout=60))) as image:
                 image.load()
                 entry = {"id":scene["id"], "frame":frame, "phase":["enter","read","hold"][j]}
-                if scene["layout"] == "question":
+                if scene.get("layout") == "question":
                     try:
                         check_circle(image, scene["circle"])
                         entry["circle"] = "ok"

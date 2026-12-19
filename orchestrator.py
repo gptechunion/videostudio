@@ -9,10 +9,12 @@ import zipfile
 from pathlib import Path
 
 from filelock import Timeout
+from jsonschema.exceptions import ValidationError
 
 from jobs import STAGES, Job, dependencies, invalidate, lock
 from studio import CFG, ENV, PROJECTS, ROOT, STYLE, TOKENS, read, save
 from tools.validation import parse_ssml, wav_info
+from tools.script_text import check_copy, script_body
 
 
 def create(args):
@@ -45,11 +47,9 @@ def create(args):
             wav_info(src)
         elif mode == "ssml":
             parse_ssml(src.read_text("utf-8-sig"))
-        elif not src.read_text("utf-8-sig").strip():
-            raise ValueError("Пустой сценарий")
+        else:
+            brief["title"] = " ".join(script_body(src.read_text("utf-8-sig")).split())[:64]
         brief["input"] = "input" + {"script": ".txt", "ssml": ".ssml", "audio": ".wav"}[mode]
-    if mode=="script":
-        brief["title"]=" ".join(src.read_text("utf-8-sig").split())[:64]
     root = PROJECTS / uuid.uuid4().hex
     root.mkdir(parents=True)
     if editorial and args.photo:
@@ -161,13 +161,35 @@ def execute(args):
             if job.brief["mode"] in ("ssml", "audio"):
                 raise ValueError("Для замены речи импортируйте изменённый SSML или WAV новым проектом")
             data = args.file.read_text("utf-8-sig").strip()
-            if not data:
-                raise ValueError("Пустой сценарий")
+            body = script_body(data)
             new = "script-" + uuid.uuid4().hex + ".txt"
             (root / new).write_text(data, encoding="utf-8")
             job.brief.pop("topic", None)
-            job.brief.update(mode="script", input=new, title=" ".join(data.split())[:64])
+            job.brief.update(mode="script", input=new, title=" ".join(body.split())[:64])
             invalidate(state, "script", job.graph)
+            job.commit()
+        elif args.cmd == "title":
+            if job.editorial or "edit" not in state["done"]:
+                raise ValueError("Для правки заголовка нужен готовый монтаж Namo с озвучкой")
+            version = state["done"]["edit"]["version"]
+            plan = read(root / "versions" / version / "plan.json")
+            if args.scene not in {s["id"] for s in plan["scenes"]}:
+                raise ValueError("Нет такой сцены")
+            title = " ".join(args.text.split())
+            if title:
+                try:
+                    check_copy(title.replace("*", ""))
+                except ValidationError as exc:
+                    raise ValueError(exc.message) from exc
+                if (len(title) > 44 or len(title.split()) > 5 or re.search(r"\d|[$%€₽£]", title)
+                        or not re.search(r"\w", title)):
+                    raise ValueError("Заголовок до 5 слов и 44 знаков, без чисел и валют")
+                if "*" in title and not re.fullmatch(r"[^*]*\*[^*\s]+(?: [^*\s]+)?\*[^*]*", title):
+                    raise ValueError("Выделите одно или два соседних слова парой звёздочек")
+                job.brief.setdefault("title_overrides", {})[args.scene] = title
+            else:
+                job.brief.get("title_overrides", {}).pop(args.scene, None)
+            invalidate(state, "render", job.graph)
             job.commit()
         elif args.cmd == "scene":
             if job.editorial and (job.brief["planner"]=="local" or args.scene=="cta"):
@@ -226,7 +248,7 @@ def parser():
     new.add_argument("--fps", type=int)
     new.add_argument("--draft", action="store_true")
     new.add_argument("--review", nargs="+", choices=STAGES, default=[])
-    for cmd in ("status", "variant", "run", "rerun", "cancel", "approve", "set-script", "scene", "direct", "export"):
+    for cmd in ("status", "variant", "run", "rerun", "cancel", "approve", "set-script", "scene", "title", "direct", "export"):
         s = sub.add_parser(cmd)
         s.add_argument("id")
         if cmd == "variant":
@@ -241,6 +263,9 @@ def parser():
         if cmd == "scene":
             s.add_argument("scene")
             s.add_argument("note")
+        if cmd == "title":
+            s.add_argument("scene")
+            s.add_argument("text", help="новый заголовок Namo, пустая строка для возврата к раскадровке")
         if cmd == "direct":
             s.add_argument("note", help="пожелания к визуалу для раскадровки и монтажа")
             s.add_argument("--editor", action="store_true",

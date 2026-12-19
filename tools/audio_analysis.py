@@ -4,6 +4,8 @@ import wave
 import xml.etree.ElementTree as ET
 
 from studio import STYLE, read
+from tools.script_text import check_copy
+from tools.headings import ground_titles
 from tools.validation import MSTTS, NS, XML_LANG, parse_ssml, schema, validate
 
 
@@ -20,7 +22,10 @@ def make_ssml(text, segments, language, settings):
                       ("Sentenceboundary-exact", "sentence_ms"), ("Comma-exact", "comma_ms")):
         ET.SubElement(voice, f"{{{MSTTS}}}silence", type=kind, value=f"{settings[key]}ms")
     prosody = ET.SubElement(voice, "prosody", rate=settings["rate"])
-    _stressed(prosody, " ".join(parts))
+    if language.lower().split("-")[0] == "ru":
+        _stressed(prosody, " ".join(parts))
+    else:
+        prosody.text = " ".join(parts)
     result = ET.tostring(root, encoding="unicode")
     parse_ssml(result)
     return result
@@ -32,8 +37,14 @@ ACCENT = "́"
 STRESS = {
     "стоит": {"сто́ит": "ˈstoɪt", "стои́т": "stɐˈit"},
     "стоят": {"сто́ят": "ˈstojət", "стоя́т": "stɐˈjat"},
+    "цены": {"це́ны": "ˈt͡sɛnɨ", "цены́": "t͡sɨˈnɨ"},
 }
 WORD = re.compile(r"[\ẃ]+")
+GENITIVE_PRICE = re.compile(
+    r"\b(?:нулевой|первоначальной|начальной|полной|обычной|розничной|базовой|рыночной|"
+    r"исходной|конечной|итоговой|новой|старой|низкой|высокой|такой|этой|"
+    r"от|до|без|из-за|ниже|выше|половин[ауы]|часть|рост|снижени[ея]|повышени[ея]|"
+    r"изменени[ея]|сравнение|разниц[аыу]|зависит от)\s+$")
 
 
 def plain(text):
@@ -50,6 +61,15 @@ def _stressed(parent, text):
         if not variants:
             continue
         marked = word.casefold()
+        if marked == "цены":
+            prefix = plain(text[max(0, match.start() - 48):match.start()]).casefold()
+            if GENITIVE_PRICE.search(prefix):
+                marked = "цены́"
+            elif re.match(r"\s+(?:нет|не было)\b", text[match.end():], re.I):
+                marked = "цены́"
+            elif not re.match(r"\s+(?:растут|выросли|упали|снизились|повысились|меняются|на)\b",
+                              text[match.end():], re.I):
+                continue  # ambiguous: keep the voice's own prosody
         ipa = variants.get(marked) or next(iter(variants.values()))
         before = plain(text[pos:match.start()])
         if last is None:
@@ -188,32 +208,6 @@ LABEL = re.compile(r"(?i)^\s*(хук|hook|сетап|setup|story|история|
                    r"пейофф|payoff|развязка|итог|вывод|cta|сцена\s*\d+)\s*[:—–-]")
 
 
-STOP = {"почему", "когда", "чтобы", "только", "очень", "этот", "если", "который", "сколько", "можно", "нужно"}
-
-
-def _stems(text):
-    # Four letters survive Russian endings: «форма» / «форму», «привязки» / «привязка».
-    return {w[:4] for w in re.findall(r"[а-яёa-z]{4,}", text.casefold().replace("ё", "е")) if w not in STOP}
-
-
-def _grounded(scenes, words):
-    """A new heading names what this scene says, not what comes next: at least one of its words is spoken here.
-    «Эффект привязки» over «почему на это ведутся многие» is a spoiler; over «дело в эффекте привязки» it is right."""
-    previous = None
-    for i, scene in enumerate(scenes):
-        title = scene["title"].replace("*", "")
-        plain_previous = (previous or "").replace("*", "")
-        added = title[len(plain_previous):] if previous and title.startswith(plain_previous) else title
-        if previous is not None and title != plain_previous and _stems(added):
-            end = scenes[i + 1]["firstWord"] if i + 1 < len(scenes) else len(words)
-            voice = " ".join(w["text"] for w in words[scene["firstWord"]:end])
-            if not _stems(added) & _stems(voice):
-                # The model often names the next idea one scene early; the viewer would read it before hearing it.
-                # Holding the previous heading is always truthful, so repair instead of failing the run.
-                scene["title"] = previous
-        previous = scene["title"]
-
-
 MIN_SCENE = 2.0  # seconds; shorter pieces read as flicker, the reference holds every shot for a full sentence
 
 
@@ -223,6 +217,7 @@ def check_board(decisions, words, text=None):
     from jsonschema.exceptions import ValidationError
     scenes = decisions["scenes"]
     for i, scene in enumerate(scenes):
+        check_copy(scene["title"])
         if re.search(r"\d|[$%€₽]", scene["title"]):
             raise ValidationError(f"scenes[{i}].title «{scene['title']}»: заголовок без чисел и знаков валюты — "
                                   "числа показывает графика в момент, когда их произносят")
@@ -248,7 +243,7 @@ def check_board(decisions, words, text=None):
             kept.append(scene)
         scenes[:] = kept
         scenes[0]["firstWord"] = 0
-        _grounded(scenes, words)
+        ground_titles(scenes, words)
     starts = [s["firstWord"] for s in decisions["scenes"]]
     if starts[0] != 0:
         raise ValidationError("первая сцена должна начинаться с firstWord=0")

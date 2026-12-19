@@ -17,7 +17,7 @@ type Caption = {start: number; end: number; text: string};
 type Plan = {profile?:'classic'; fps: number; durationFrames: number; scenes: Scene[]; captions?: Caption[]};
 
 // Layout reverse-engineered from the approved reference: heading on top, infographic zone, subtitles below it.
-const HEAD = {top: 236, height: 200, size: 84};
+const HEAD = {top: 246, height: 190, size: 96};
 const ZONE = {top: 452, height: 760};
 const SUBS = {top: 1236, height: 170, size: 46};
 
@@ -27,6 +27,36 @@ Promise.all(['900 120px Inter','700 80px "Inter Tight"', '400 40px Inter', '500 
   .map(f => document.fonts.load(f, 'Аа1'))).then(() => continueRender(fonts), () => continueRender(fonts));
 
 const bare = (w: string) => w.replace(/[*.,!?:;—–-]/g, '').toLowerCase();
+
+// Compare actual glyph widths, including Cyrillic. Choose a balanced break before animation
+// so the first word does not move while the other words appear.
+function fitHeading(words: string[]) {
+  const ctx = document.createElement('canvas').getContext('2d')!;
+  ctx.font = '700 100px "Inter Tight"';
+  const widths = words.map(word => ctx.measureText(word).width / 100);
+  const width = (a: number, b: number) =>
+    widths.slice(a, b).reduce((total, w) => total + w, 0) + 0.24 * (b - a - 1);
+  const n = words.length;
+  if (n === 3 && /^(за|при|для|от|из|на)$/i.test(words[1])) {
+    return {size: Math.floor(Math.min(84, 880 / Math.max(width(0, 1), width(1, 3)))), split: 1};
+  }
+  let split = n;
+  const one = Math.min(HEAD.size, 880 / width(0, n));
+  let size = one;
+  if (one < 80) {
+    let best = Infinity;
+    for (let i = 1; i < n; i++) {
+      const widest = Math.max(width(0, i), width(i, n));
+      const penalty = /^(в|во|из|на|за|и|а|к|по|от|с|до|для|не)$/i.test(words[i - 1]) ? 1.6 : 0;
+      if (widest + penalty < best) {
+        best = widest + penalty;
+        split = i;
+        size = Math.min(84, 880 / widest);
+      }
+    }
+  }
+  return {size: Math.floor(size), split};
+}
 
 // The heading grows with the voice, as in the reference: «Меньше клиентов.» → «Меньше клиентов. Больше выручки.»
 // Words shared with the previous scene's heading stay still; added words pop when the voice reaches them (cue).
@@ -47,8 +77,7 @@ const Heading: React.FC<{scene: Scene; previous?: Scene}> = ({scene, previous}) 
     open = on && !ends;
     return on;
   });
-  const longest = Math.max(...plain.map(w => w.length));
-  const size = Math.min(HEAD.size, 1700 / Math.max(plain.join(' ').length / 2, longest));
+  const {size, split} = fitHeading(plain);
   const start = (i: number) => {
     if (still || i < kept) return -10000;
     const cue = scene.events[0].frame - scene.startFrame;
@@ -59,8 +88,12 @@ const Heading: React.FC<{scene: Scene; previous?: Scene}> = ({scene, previous}) 
     return scene.startFrame === 0 && event.frame === 0 ? -60 : event.frame - scene.startFrame;
   };
   return <div style={{position: 'absolute', left: 90, right: 90, top: HEAD.top, height: HEAD.height, display: 'flex',
-    flexWrap: 'wrap', justifyContent: 'center', alignContent: 'center', columnGap: size * 0.24, rowGap: 6}}>
-    {words.map((w, i) => <PopWord key={i} text={plain[i]} size={size} start={start(i)} accent={accent[i]} />)}
+    flexDirection: 'column', justifyContent: 'center', lineHeight: 1, rowGap: 6}}>
+    {(split === words.length ? [0] : [0, split]).map(offset =>
+      <div key={offset} style={{display: 'flex', justifyContent: 'center', columnGap: size * 0.24, whiteSpace: 'nowrap'}}>
+        {plain.slice(offset, offset ? undefined : split).map((w, i) =>
+          <PopWord key={i} text={w} size={size} start={start(i + offset)} accent={accent[i + offset]} />)}
+      </div>)}
   </div>;
 };
 
@@ -86,7 +119,7 @@ const Shot: React.FC<{scene: Scene; previous?: Scene; next?: Scene}> = ({scene, 
   const need = scene.blocks.reduce((sum, b) => sum + estimate(b), 0) + 44 * (scene.blocks.length - 1);
   // Shrink a crowded scene; enlarge a sparse one (small cards, a lone stat) up to 1.4× while it fits the width.
   const widest = Math.max(1, ...scene.blocks.map(b => widthOf(b)));
-  const scale = Math.min(1.4, ZONE.height / Math.max(1, need), Math.max(1, 980 / widest));
+  const scale = Math.min(1.4, ZONE.height / Math.max(1, need), 936 / widest);
   return <Stage background={design.colors.white}>
     <div style={{opacity: 1 - headFade}}><Heading scene={scene} previous={previous} /></div>
     <SceneContext.Provider value={{opening: scene.startFrame === 0, fps}}>

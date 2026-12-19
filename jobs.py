@@ -41,6 +41,8 @@ def invalidate(state, stage, graph):
         state.pop("takes_edit", None)
         state.pop("takes", None)
         state["brief"].pop("take", None)
+    if "board" in stale:
+        state["brief"].pop("title_overrides", None)
     for name in stale:
         state["done"].pop(name, None)
         state.get("approved", {}).pop(name, None)
@@ -92,6 +94,10 @@ class Job:
         # The shared model call only retries and repairs answers; changing it must not discard approved results.
         code = [source(getattr(self.production, stage))]
         files = [ROOT / "tools/validation.py"]
+        if stage in ("script", "board", "edit"):
+            files.append(ROOT / "tools/script_text.py")
+        if not self.editorial and stage in ("board", "render"):
+            files.append(ROOT / "tools/headings.py")
         # Block checks only accept or reject an answer; timing and continuity run at render.
         # So fixing tools/blocks.py re-renders the accepted design instead of asking the editor model again.
         if stage == "render":
@@ -113,6 +119,8 @@ class Job:
         from pipeline import ROLES
         from studio import ENV
         identity = []
+        if stage == "render" and not self.editorial:
+            identity.extend([self.brief.get("title_overrides"), CFG["render"].get("exact_amounts", True)])
         uses_model = stage in ROLES and not (
             (stage == "script" and self.brief["mode"] != "topic") or
             (stage == "sound" and self.brief["mode"] == "ssml"))

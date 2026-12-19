@@ -221,7 +221,8 @@ def project_data(server, root):
         project["scenes"] = [s["id"] for s in plan["scenes"]]
         project["direction"] = plan.get("direction", {})
         project["seconds"] = round(plan["durationFrames"]/plan["fps"],1)
-        project["scene_titles"] = {s["id"]:s["title"] for s in plan["scenes"]}
+        overrides = project["brief"].get("title_overrides", {})
+        project["scene_titles"] = {s["id"]: overrides.get(s["id"], s["title"]) for s in plan["scenes"]}
     return project
 
 
@@ -471,6 +472,8 @@ class Handler(BaseHTTPRequestHandler):
                 start_worker(self.server, root, "variant", pid)
         elif action in ("rerun", "export"):
             start_worker(self.server, root, action, pid, *([stage] if action == "rerun" else []))
+        elif action == "title":
+            cli("title", pid, "--", strings(data, "scene"), strings(data, "note"))
         elif action == "scene":
             start_worker(self.server, root, "scene", pid, "--", strings(data, "scene"), strings(data, "note"))
         elif action == "set-script":
