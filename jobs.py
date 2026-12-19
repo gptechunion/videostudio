@@ -10,12 +10,16 @@ from pathlib import Path
 from filelock import FileLock
 
 from pipeline import Production
+from tools.editorial import Editorial
 from studio import CFG, ROOT, STYLE, read, save
 
 STAGES = ("script", "concept", "sound", "voice", "board", "edit", "render")
 
 
-def dependencies(mode):
+def dependencies(mode, editorial=False):
+    if editorial:
+        return {"script": (), "concept": ("script",), "board": ("script","concept"),
+                "edit": ("board",), "render": ("edit",)}
     graph = {"script": (), "concept": ("script",), "sound": ("script",), "voice": ("sound",),
              "board": ("script", "concept", "voice"), "edit": ("board", "voice"), "render": ("edit", "voice")}
     if mode == "audio":
@@ -49,7 +53,9 @@ class Job:
         self.root = root
         self.state = read(root / "state.json")
         self.brief = self.state["brief"]
-        self.graph = dependencies(self.brief["mode"])
+        self.editorial = self.brief.get("profile") == "editorial"
+        self.production = Editorial if self.editorial else Production
+        self.graph = dependencies(self.brief["mode"], self.editorial)
         self.mutex = threading.RLock()
 
     def commit(self):
@@ -80,7 +86,7 @@ class Job:
             except (TypeError, OSError):
                 return repr(fn)
         # The shared model call only retries and repairs answers; changing it must not discard approved results.
-        code = [source(getattr(Production, stage))]
+        code = [source(getattr(self.production, stage))]
         files = [ROOT / "tools/validation.py"]
         # Block checks only accept or reject an answer; timing and continuity run at render.
         # So fixing tools/blocks.py re-renders the accepted design instead of asking the editor model again.
@@ -91,12 +97,13 @@ class Job:
         if stage == "concept" and self.brief.get("visual_reference"):
             files.append(self.root / self.brief["visual_reference"])
         if stage == "render":
-            files += list((ROOT / "renderer/src").glob("*")) + [ROOT / "renderer/render.mjs",
+            files += sorted((ROOT / "renderer/src").glob("*")) + [ROOT / "renderer/render.mjs",
                       ROOT / "tools/render.py", ROOT / "renderer/package-lock.json"]
         if stage in ("script", "voice"):
             files.append(ROOT / "providers/azure_speech.py")
         if stage in ("concept", "board", "edit", "render"):
-            files += sorted(STYLE.glob("*"))
+            files += ([STYLE/"EDITORIAL.md"] if self.editorial else
+                      sorted(p for p in STYLE.glob("*") if p.name!="EDITORIAL.md"))
         if stage in ("voice", "board", "sound"):
             files.append(ROOT / "tools/audio_analysis.py")
         from pipeline import ROLES
@@ -105,11 +112,24 @@ class Job:
         uses_model = stage in ROLES and not (
             (stage == "script" and self.brief["mode"] != "topic") or
             (stage == "sound" and self.brief["mode"] == "ssml"))
+        role = stage
+        if self.editorial:
+            identity.extend([self.brief["fps"], self.brief["planner"], self.brief["photos"]])
+            if stage in ("concept","board","edit"):
+                role = "motion_" + stage
+                files.append(ROOT / "tools/editorial.py")
+            if stage == "edit":
+                identity.extend([self.brief.get("cta"),self.brief["soundtrack"]])
+            if stage == "render":
+                files += [ROOT/"tools/score.py", *sorted(self.root.glob("photo-*.png"))]
+            uses_model = uses_model and self.brief["planner"] == "foundry"
         if uses_model:
             cfg = {**CFG["foundry"], **CFG["foundry"]["roles"].get(stage, {})}
-            identity = [cfg.get("deployment") or ENV.get(cfg["deployment_env"]), ENV.get(cfg["base_url_env"])]
-            files += list((ROOT / "agents").glob("*-" + ROLES[stage] + ".md"))
-            files += [ROOT / "schemas" / (stage + ".json"), ROOT / "providers/azure_foundry.py"]
+            identity.extend([cfg.get("deployment") or ENV.get(cfg["deployment_env"]), ENV.get(cfg["base_url_env"])])
+            if self.editorial:
+                identity.append(cfg.get("temperature"))
+            files += list((ROOT / "agents").glob("*-" + ROLES[role] + ".md"))
+            files += [ROOT / "schemas" / (role + ".json"), ROOT / "providers/azure_foundry.py"]
         if stage == "sound" and self.brief["mode"] != "ssml":
             identity.append(CFG["voices"][self.brief["language"]])
         if (stage, self.brief["mode"]) in (("sound", "ssml"), ("voice", "audio")):
@@ -126,6 +146,8 @@ class Job:
 
     def stage(self, name):
         self.cancelled()
+        if name == "render":
+            (self.root/"sources.zip").unlink(missing_ok=True)
         begin = time.monotonic()
         version = name + "-" + uuid.uuid4().hex
         dest = self.root / "versions" / version
@@ -135,7 +157,7 @@ class Job:
             self.state["active"].append(name)
             self.commit()
         try:
-            production = Production(self.root, self.brief, inputs, self.usage, self.cancelled)
+            production = self.production(self.root, self.brief, inputs, self.usage, self.cancelled)
             fingerprint = self.fingerprint(name)
             getattr(production, name)(dest)
             self.cancelled()

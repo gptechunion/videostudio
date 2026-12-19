@@ -75,11 +75,13 @@ def settings():
     cfg = fresh_config()
     env = dotenv_values(ENV_FILE, interpolate=False)
     model = cfg["foundry"]
-    roles = {}
-    for stage in ROLES.keys() - {"voice"}:
+    roles, ready = {}, {}
+    for stage in ROLES.keys() - {"voice","motion_concept","motion_board","motion_edit"}:
         role = {**model, **model["roles"].get(stage, {})}
         roles[stage] = role.get("deployment") or env.get(role["deployment_env"]) or ""
-    return {"base_url": env.get(model["base_url_env"]) or "",
+        # Settings report presence only.
+        ready[stage] = bool(roles[stage] and env.get(role["base_url_env"]) and env.get(role["key_env"]))
+    return {"ready":ready, "base_url": env.get(model["base_url_env"]) or "",
             "deployment": model.get("deployment") or env.get(model["deployment_env"]) or "",
             "region": env.get("VS_SPEECH_REGION") or "",
             "foundry_configured": bool(env.get(model["key_env"])),
@@ -198,13 +200,27 @@ def project_data(server, root):
                 server.processes.pop(pid)
                 if code and project["status"] != "failed" and project["status"] != "running":
                     project["worker_error"] = "Не удалось запустить этап. Подробности в web-worker.log."
+    if "render" in project["active"]:
+        logs = list((root/"versions").glob("render-*/render.log"))
+        if logs:
+            latest = max(logs,key=lambda f:f.stat().st_mtime)
+            with latest.open("rb") as f:
+                f.seek(max(0,latest.stat().st_size-1024))
+                matches = re.findall(rb"progress=(\d+)",f.read())
+                if matches:
+                    project["percent"] = int(matches[-1])
     files = project["artifacts"]
     project["artifacts"] = [key for key, value in files.items() if Path(value).is_file()]
     if (root / "sources.zip").is_file() and project["status"] == "complete":
         project["artifacts"].append("sources.zip")
-    project["stages"] = list(dependencies(project["brief"]["mode"]))
+    project["stages"] = list(dependencies(project["brief"]["mode"], project["brief"].get("profile")=="editorial"))
     project["script"] = read(Path(files["script.json"]))["text"] if "script.json" in project["artifacts"] else ""
-    project["scenes"] = [s["id"] for s in read(Path(files["plan.json"]))["scenes"]] if "plan.json" in project["artifacts"] else []
+    project["scenes"] = []
+    if "plan.json" in project["artifacts"]:
+        plan = read(Path(files["plan.json"]))
+        project["scenes"] = [s["id"] for s in plan["scenes"]]
+        project["seconds"] = round(plan["durationFrames"]/plan["fps"],1)
+        project["scene_titles"] = {s["id"]:s["title"] for s in plan["scenes"]}
     return project
 
 
@@ -220,9 +236,26 @@ def create_project(data):
     if data.get("review"):
         args.extend(["--review", "script"])
     content = strings(data, "content")
-    if mode == "topic":
-        return cli(*args, f"--topic={content}")
     with tempfile.TemporaryDirectory() as folder:
+        if data.get("profile") == "editorial":
+            planner = strings(data,"planner")
+            soundtrack = strings(data,"soundtrack")
+            if planner not in ("local","foundry") or soundtrack not in ("music","silent"):
+                raise ValueError("Выберите способ монтажа и звук")
+            args.extend(["--profile=editorial", "--planner="+planner, "--soundtrack="+soundtrack,
+                         "--cta="+strings(data,"cta")])
+            photos = data.get("photos",[])
+            if not isinstance(photos,list) or len(photos)>6:
+                raise ValueError("До 6 фотографий")
+            for i, photo in enumerate(photos):
+                if not isinstance(photo,dict):
+                    raise ValueError("Неизвестный формат фото")
+                label = re.sub(r"[^а-яА-ЯёЁa-zA-Z0-9_-]","_",Path(strings(photo,"name")).stem)[:45]
+                image = Path(folder) / f"{i+1}-{label}.png"
+                image.write_bytes(base64.b64decode(strings(photo,"content"),validate=True))
+                args.append("--photo="+str(image))
+        if mode == "topic":
+            return cli(*args, f"--topic={content}")
         path = Path(folder) / mode
         if mode == "audio":
             path.write_bytes(base64.b64decode(content, validate=True))
@@ -329,6 +362,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.file(WEB / static[path])
         if match := re.fullmatch(r"/fonts/(inter-(?:latin|cyrillic)-(?:400|700)-normal\.woff2)", path):
             return self.file(ROOT / "renderer/node_modules/@fontsource/inter/files" / match[1])
+        if match := re.fullmatch(r"/api/examples/(battery|combo|energy|coffee)", path):
+            example = ROOT / "examples" / (match[1] + ".txt")
+            return self.json({"content": example.read_text("utf-8").strip()})
         if path == "/api/projects":
             items = []
             for entry in sorted(PROJECTS.glob("*/state.json"), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -355,7 +391,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 candidate = orchestrator.status(root)["artifacts"].get(file)
             if candidate and Path(candidate).resolve().is_relative_to(root.resolve()):
-                if match[2] == "download" or file == "video.mp4":
+                if match[2] == "download" or file in ("video.mp4","cover.jpg","grid.jpg"):
                     return self.file(Path(candidate), download=match[2] == "download")
         raise FileNotFoundError("Страница или файл не найдены")
 
@@ -378,7 +414,25 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/projects":
             with CONFIG_LOCK:
                 orchestrator.CFG.update(fresh_config())
-                return self.json(create_project(data), 201)
+                if data.get("autostart"):
+                    config = settings()
+                    classic = data.get("profile") != "editorial"
+                    if classic or data.get("planner") == "foundry":
+                        missing = [k for k in ("concept","board","edit")
+                                   if not config["ready"][k]]
+                        if data.get("mode") == "topic" and not config["ready"]["script"]:
+                            missing.append("script")
+                        if classic and data.get("mode") in ("script","topic") and not config["ready"]["sound"]:
+                            missing.append("sound")
+                        if missing:
+                            raise ValueError("Заполните настройки Foundry для ролей " + ", ".join(missing) +
+                                             ". Без ключей доступен локальный монтаж готового сценария.")
+                        if classic and not (config["speech_configured"] and config["region"]):
+                            raise ValueError("Заполните регион и ключ Azure Speech в настройках.")
+                result = create_project(data)
+                if data.get("autostart"):
+                    start_worker(self.server, project_root(result["id"]), "run", result["id"])
+                return self.json(result, 201)
         if path == "/api/settings":
             SETTINGS_LOCK.parent.mkdir(exist_ok=True)
             with CONFIG_LOCK, FileLock(str(SETTINGS_LOCK), timeout=0):
@@ -418,6 +472,8 @@ class Handler(BaseHTTPRequestHandler):
                 cli("set-script", pid, str(path))
         elif action in ("approve", "cancel"):
             cli(action, pid, *([stage] if action == "approve" else []))
+            if action=="approve" and data.get("continue") is True:
+                start_worker(self.server, root, "run", pid)
         else:
             raise ValueError("Неизвестное действие")
         return self.json(project_data(self.server, root))
@@ -425,8 +481,13 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Локальная панель VideoStudio")
+    parser.add_argument("--open",action="store_true",help="Открыть панель в браузере")
     parser.add_argument("--port", type=int, default=8765)
-    server = StudioServer(parser.parse_args().port)
+    args = parser.parse_args()
+    server = StudioServer(args.port)
+    if args.open:
+        import webbrowser
+        threading.Timer(.4, webbrowser.open, args=(f"http://127.0.0.1:{server.server_port}/",)).start()
     print(f"VideoStudio: http://127.0.0.1:{server.server_port}", flush=True)
     try:
         server.serve_forever()

@@ -1,5 +1,6 @@
 const $ = (selector) => document.querySelector(selector);
 const stageNames = {
+  motion_concept: "Editorial · режиссёр", motion_board: "Editorial · сценарные титры", motion_edit: "Editorial · композиция",
   script: "Сценарист", concept: "Режиссёр", sound: "Режиссёр звука", voice: "Актёр озвучки",
   board: "Режиссёр монтажа звука", edit: "Монтажёр", render: "Рендер",
 };
@@ -77,7 +78,7 @@ async function showView() {
 }
 
 function projectName(p) {
-  return p.brief.topic || inputNames[p.brief.mode] + " · " + p.id.slice(0, 8);
+  return p.brief.topic || p.brief.title || inputNames[p.brief.mode] + " · " + p.id.slice(0, 8);
 }
 
 async function refreshProjects() {
@@ -145,13 +146,20 @@ function showProject(data) {
   const head = el("section", {className: "panel project-head"},
     el("div", {className: "section-header"},
       el("div", {}, el("h2", {className: "project-title"}, projectName(data)),
-        el("p", {className: "mono"}, data.id.slice(0, 8) + "  ·  " + data.brief.language + "  ·  " + data.brief.fps + " FPS")),
+        el("p", {className: "mono"}, data.id.slice(0, 8) + "  ·  " + data.brief.language + "  ·  " + data.brief.fps + " FPS" + (data.seconds ? "  ·  "+data.seconds+" с" : ""))),
       badge(data.status)), controls);
   if (data.error || data.worker_error) head.append(el("p", {className: "error note"}, (data.error || data.worker_error).split("\n")[0]));
   if (approvals.length) {
     head.append(el("div", {className: "toolbar"},
-      ...approvals.map((stage) => button("Утвердить · " + stageActions[stage], () => action("approve", {stage}), "", busy))));
+      ...approvals.map((stage) => button("Утвердить и продолжить · " + stageActions[stage], () => action("approve", {stage,continue:true}), "", busy))));
   }
+  if (busy && data.active.includes("render")) {
+    head.append(caption(data.percent == null ? "Подготовка рендера…" : "Рендер · "+data.percent+"%"));
+    head.append(el("progress",{max:100,value:data.percent}));
+  }
+  if (data.brief.profile === "editorial") head.append(caption("Editorial · " +
+    (data.brief.planner === "local" ? "локально" : "Microsoft Foundry") +
+    (data.brief.soundtrack === "music" ? " · музыка и эффекты" : " · без звука")));
   const stageList = el("ol", {className: "stage-list"}, ...data.stages.map((stage) => {
     const status = data.active.includes(stage) ? "running" : approvals.includes(stage) ? "awaiting_approval" : data.done[stage] ? "done" : "pending";
     return el("li", {className: "stage"}, el("span", {className: "stage-dot " + status}),
@@ -166,7 +174,7 @@ function showProject(data) {
     }
     work.append(script);
   }
-  if (data.scenes.length) work.append(el("div", {},
+  if (data.scenes.length && data.brief.planner !== "local") work.append(el("div", {},
     button("Переделать сцену", () => revise("scene"), "", busy || stopped)));
 
   const preview = el("section", {className: "panel stack"}, el("h2", {}, "Предпросмотр"));
@@ -180,9 +188,14 @@ function showProject(data) {
     const links = el("div", {className: "artifact-list preview-links"}, artifact(data, "video.mp4", "Скачать MP4"));
     if (data.artifacts.includes("sources.zip")) links.append(artifact(data, "sources.zip", "Исходники ZIP"));
     else links.append(button("Собрать ZIP", () => action("export"), "", busy || data.status !== "complete"));
+    if (data.artifacts.includes("cover.jpg")) {
+      links.append(artifact(data,"cover.jpg","Обложка"),artifact(data,"grid.jpg","Лист кадров"));
+      work.append(el("a",{href:artifact(data,"grid.jpg","",true).href,target:"_blank",rel:"noopener"},
+        el("img",{className:"grid-preview",alt:"Раскадровка",src:artifact(data,"grid.jpg","",true).href})));
+    }
     preview.append(links);
   }
-  const other = data.artifacts.filter((name) => !["video.mp4", "sources.zip"].includes(name));
+  const other = data.artifacts.filter((name) => !["video.mp4", "sources.zip","cover.jpg","grid.jpg"].includes(name));
   if (other.length) preview.append(el("details", {}, el("summary", {}, "Файлы проекта"),
     el("div", {className: "artifact-list"}, ...other.map((name) => artifact(data, name)))));
   $("#project-content").replaceChildren(head, el("div", {className: "project-grid"}, work, preview));
@@ -204,7 +217,7 @@ function revise(kind) {
   $("#revise-title").textContent = scene ? "Переделать сцену" : "Изменить сценарий";
   $("#revise-label").textContent = scene ? "Что изменить" : "Новый текст";
   $("#scene-field").hidden = !scene;
-  form.elements.scene.replaceChildren(...project.scenes.map((id) => option(id, id)));
+  form.elements.scene.replaceChildren(...project.scenes.filter(id=>id!=="cta").map((id) => option(id, id+" · "+project.scene_titles[id])));
   form.elements.text.value = scene ? "" : project.script;
   $("#revise-dialog").showModal();
 }
@@ -212,7 +225,7 @@ function revise(kind) {
 async function loadPromptList() {
   const list = await api("/prompts");
   const roles = new Map(list.map((role) => [role.stage, role]));
-  $("#role-list").replaceChildren(...promptOrder.filter((stage) => roles.has(stage)).map((stage) => {
+  $("#role-list").replaceChildren(...[...promptOrder,"motion_concept","motion_board","motion_edit"].filter((stage) => roles.has(stage)).map((stage) => {
     const control = button(stageNames[stage], async () => {
       if (promptDirty() && !window.confirm("Открыть другую роль без сохранения изменений?")) return;
       await loadPrompt(stage);
@@ -288,6 +301,19 @@ function createMode() {
   const form = $("#create-form");
   const mode = form.elements.mode.value;
   const audio = mode === "audio";
+  const fields = form.elements;
+  const voiceOnly = audio || mode === "ssml";
+  fields.profile.disabled = voiceOnly;
+  if (voiceOnly) fields.profile.value = "classic";
+  const editorial = fields.profile.value === "editorial";
+  if (mode === "topic") fields.planner.value = "foundry";
+  fields.planner.disabled = mode === "topic";
+  $("#motion-options").hidden = $("#editorial-fields").hidden = !editorial;
+  $("#examples").hidden = mode !== "script";
+  $("#project-hint").textContent = !editorial ? "Нужны Foundry и Azure Speech. Монтаж по времени произнесённых слов." :
+    fields.planner.value === "local" ? "Без ключей. Текст остаётся дословным. Разделите мысли точками или переносами строк." :
+    "Foundry адаптирует текст в титры и выбирает графику. Проверьте цифры и формулировки перед публикацией.";
+  $("#create-error").hidden = true;
   $("#input-label").textContent = inputNames[mode];
   $("#create-text-label").hidden = audio;
   $("#create-wav-label").hidden = !audio;
@@ -300,7 +326,7 @@ function fileBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",")[1]);
-    reader.onerror = () => reject(new Error("Не удалось прочитать WAV."));
+    reader.onerror = () => reject(new Error("Не удалось прочитать файл."));
     reader.readAsDataURL(file);
   });
 }
@@ -322,6 +348,7 @@ $("[data-open=create]").onclick = () => task(async () => {
   const config = await api("/settings");
   const form = $("#create-form");
   form.reset();
+  form.elements.planner.value = config.ready.concept && config.ready.board && config.ready.edit ? "foundry" : "local";
   form.elements.language.replaceChildren(...Object.keys(config.voices).map((lang) => option(lang, lang)));
   form.elements.language.value = config.default_language;
   createMode();
@@ -330,17 +357,46 @@ $("[data-open=create]").onclick = () => task(async () => {
 document.querySelectorAll("[data-close]").forEach((control) => {
   control.onclick = () => control.closest("dialog").close();
 });
-$("#create-form").elements.mode.onchange = createMode;
+const createFields = $("#create-form").elements;
+for (const field of ["profile","mode","planner"]) createFields[field].onchange = createMode;
+$("#example").onclick = async () => {
+  if (createFields.content.value.trim() && !confirm("Заменить введённый текст примером?")) return;
+  try {
+    const data = await api("/examples/" + $("#example-name").value);
+    createFields.content.value = data.content;
+    $("#create-error").hidden = true;
+  } catch (err) {
+    $("#create-error").hidden = false;
+    $("#create-error").textContent = err.message;
+  }
+};
+
 onSubmit("#create-form", async (form) => {
   const data = Object.fromEntries(new FormData(form));
   data.fps = Number(data.fps);
   data.review = form.elements.review.checked;
+  try {
+  data.profile = form.elements.profile.value;
+  data.planner = form.elements.planner.value;
   if (data.mode === "audio") data.content = await fileBase64(data.audio);
+  if (data.profile === "editorial") {
+    const images = Array.from(form.elements.images.files);
+    if (images.length > 6 || images.some(f=>f.size>5*1024**2)) throw new Error("Можно добавить до 6 фото размером до 5 МБ каждое.");
+    data.photos = await Promise.all(images.map(async f=>({name:f.name,content:await fileBase64(f)})));
+  }
+  delete data.images;
   delete data.audio;
+  data.autostart = true;
   const result = await api("/projects", data);
   $("#create-dialog").close();
   await chooseProject(result.id);
-  notice("Проект создан.");
+  notice("Проект создан. Студия начала работу.");
+  } catch(err) {
+    if (!$("#create-dialog").open) throw err;
+    $("#create-error").hidden = false;
+    $("#create-error").textContent = err.message;
+    $("#create-error").scrollIntoView({block:"nearest"});
+  }
 });
 onSubmit("#revise-form", async (form) => {
   const value = form.elements.text.value.trim();
