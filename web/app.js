@@ -155,7 +155,9 @@ function mediaUrl(p,file) {
   return '/api/projects/'+p.id+'/preview/'+file+'?v='+(p.version||p.done?.render?.version||'');
 }
 function shortTitle(value){
-  const text=value.replace(/\s+/g,' ').trim();
+  const text=value.replace(/^#+\s+/, '').replace(/\s+/g,' ').trim();
+  const firstQuestion=text.match(/^.{1,62}?[?!](?=\s|$)/u);
+  if(firstQuestion) return firstQuestion[0];
   if(text.length<64) return text;
   const head=text.slice(0,61).replace(/\s+\S*$/,'').replace(/[,.:—–-]+$/,'');
   return head+'…';
@@ -172,7 +174,7 @@ function gallery(node,rows) {
     } else art.append(icon('studio'));
     if(p.seconds) art.append(el('span',{className:'duration'},when(p.seconds)));
     if(p.status!=='complete') art.append(badge(p.status));
-    card.append(art,el('strong',{title:p.title},shortTitle(p.title)),
+    card.append(art,el('strong',{title:shortTitle(p.title)},shortTitle(p.title)),
       caption(new Date(p.updated*1000).toLocaleDateString('ru',{day:'numeric',month:'long'})+' · '+(p.profile==='studio'?'С голосом и музыкой':'Архив')));
     return card;
   });
@@ -525,6 +527,12 @@ window.addEventListener("beforeunload", (event) => {
   if (promptDirty()) event.preventDefault();
 });
 window.addEventListener("hashchange", () => task(showView));
+// A project can finish in the CLI while a failed run is still open in the browser.
+window.addEventListener('focus', () => {
+  if (['studio','projects','video'].includes(currentView) && !$('#revise-dialog').open) {
+    refreshProjects().catch(() => {});
+  }
+});
 task(showView);
 setInterval(() => {
   if(document.hidden)return;

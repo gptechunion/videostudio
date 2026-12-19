@@ -140,11 +140,12 @@ class Job:
             uses_model = uses_model and self.brief["planner"] == "foundry"
         if self.narrated:
             if stage == "board":
-                from tools.narrated import spoken_beats, validate_titles
-                code.extend([source(spoken_beats), source(validate_titles)])
+                from tools.narrated import screen_rows, spoken_beats, validate_titles
+                code.extend([source(spoken_beats), source(screen_rows), source(validate_titles)])
+                files.append(ROOT / "tools/spoken_amounts.py")
             if stage == "edit":
-                from tools.narrated import clean_copy
-                code.append(source(clean_copy))
+                from tools.narrated import clean_copy, fit_layouts
+                code.extend([source(clean_copy), source(fit_layouts)])
             if stage == "render":
                 from tools.narrated import subscription_outro
                 code.append(source(subscription_outro))

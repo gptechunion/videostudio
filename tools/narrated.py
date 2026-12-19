@@ -12,6 +12,7 @@ from tools.audio_analysis import captions, plain
 from tools.editorial import Editorial, NUMBER, beats, chart, verify
 from tools.render import render
 from tools.soundtrack import mix_score
+from tools.spoken_amounts import screen_amounts
 
 
 def letters(text):
@@ -89,12 +90,24 @@ def clean_copy(scene):
         scene["layout"] = "focus"
 
 
+def screen_rows(rows):
+    """Keep the measured transcript intact. Board and editor share one numeric representation."""
+    previous = []
+    for row in rows:
+        source = screen_amounts(row["source"], previous)
+        previous = NUMBER.findall(source)
+        yield dict(row, source=source)
+
+
 def validate_titles(result, rows):
     if [x["id"] for x in result["scenes"]] != [r["id"] for r in rows]:
         raise ValidationError("Верни ровно эти сцены в порядке " + ", ".join(r["id"] for r in rows))
     for item, row in zip(result["scenes"], rows):
         title, detail = (plain(" ".join(item[k].replace("*","").split())) for k in ("title", "detail"))
         nums = NUMBER.findall(row["source"])
+        title, detail = screen_amounts(title), screen_amounts(detail)
+        if len(nums) == 1 and "почти" in row["source"].casefold() and "почти" not in (title+" "+detail).casefold():
+            raise ValidationError(f"{row['id']} Сохрани оговорку «почти» перед {nums[0]}")
         if len(nums) == 1 and NUMBER.findall(title) == NUMBER.findall(detail) == nums:
             # Some models repeat the same amount in both fields.
             title = re.sub(r"(?:^| )(?:от|до|за|на|из|в|по)$", "", NUMBER.sub("", title).strip(" .,:—-"), flags=re.I)
@@ -102,8 +115,32 @@ def validate_titles(result, rows):
             title, detail = "Подарок", "При покупке от " + nums[0]
         if not title or len(title.split()) > 6 or title.casefold() in {"пример","итог","предложение","хук","сценарий"}:
             raise ValidationError(f"{row['id']} Назови предмет коротко, до шести слов")
+        actual = NUMBER.findall(title+" "+detail)
+        if actual != nums:
+            expected = ", ".join(nums) if nums else "без цифр"
+            raise ValidationError(f"{row['id']} Числа в титрах должны совпадать со сценарием. "
+                                  f"Ожидается {expected}, получено {', '.join(actual) or 'без цифр'}.")
         item.update(title=title, detail=detail)
     return verify(result, rows, "board", 0)
+
+
+def fit_layouts(result, quantities):
+    """A qualitative comparison has no bar lengths. Keep the verified title and explanatory text."""
+    if not isinstance(result, dict) or not isinstance(result.get("scenes"), list):
+        return result
+    for item in result["scenes"]:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            continue
+        nums = quantities.get(item["id"])
+        layout = item.get("layout")
+        if nums is None or layout not in ("bars", "receipt", "stat"):
+            continue
+        if layout == "stat" and len(nums) == 1:
+            continue
+        if layout in ("bars", "receipt") and 2 <= len(nums) <= 3 and (layout != "bars" or chart(nums)):
+            continue
+        item.update(layout="stat" if len(nums) == 1 else "focus", labels=[])
+    return result
 
 
 def subscription_outro(plan, words):
@@ -142,18 +179,19 @@ class Narrated(Editorial):
         audio = read(self.file("voice", "audio_analysis.json"))
         script = read(self.file("script", "script.json"))["text"]
         rows = spoken_beats(script, audio, self.brief["fps"])
+        graphic_rows = list(screen_rows(rows))
         concept = read(self.file("concept", "visual_concept.json"))
         decisions = []
         for i in range(0, len(rows), 6):
-            batch = rows[i:i+6]
+            batch = graphic_rows[i:i+6]
             decisions.extend(self.model("board", profile="motion_board", scenes=batch, prior=decisions[-2:],
                 check=lambda result: validate_titles(result, batch), trace=dest / f"part-{i//6+1}",
                 approach=concept["approach"], language=self.brief["language"],
                 constraints="Только переданные scenes с этими id. Без дополнительных сцен. Не копируй реплики в detail. "
-                            "Не больше 6 слов в detail. Главная мысль в title, одна цифра в конце detail.",
+                            "Не больше 6 слов в detail. Главная мысль в title. Если дано одно число, ставь его в конце detail.",
                 direction=self.brief.get("direction"), fps=self.brief["fps"]))
-        for row, decision in zip(rows, decisions):
-            row.update(decision, numbers=NUMBER.findall(row["source"]))
+        for row, graphic, decision in zip(rows, graphic_rows, decisions):
+            row.update(decision, numbers=NUMBER.findall(graphic["source"]))
         save(dest / "storyboard.json", {"scenes": rows, "seconds": audio["seconds"]})
         words = audio["words"]
         for a, b in zip(words, words[1:]):
@@ -171,8 +209,11 @@ class Narrated(Editorial):
             art.pop(revision["scene"])
         else:
             revision = None
-        fresh = [s for s in rows if s["id"] not in art]
-        result = self.propose("edit", fresh, dest, direction=self.brief.get("edit_direction")
+        fresh = [s for s in screen_rows(rows) if s["id"] not in art]
+        quantities = {r["id"]: r["numbers"] for r in fresh}
+        result = self.propose("edit", fresh, dest,
+                              prepare=lambda result: fit_layouts(result, quantities),
+                              direction=self.brief.get("edit_direction")
                               or self.brief.get("direction"), revision=revision and revision["note"])
         art.update({v["id"]: v for v in result})
         save(dest / "blocks.json", art)
