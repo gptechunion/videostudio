@@ -1,0 +1,17 @@
+.env
+.venv/
+node_modules/
+__pycache__/
+.runtime/
+projects/*
+!projects/.gitkeep
+logs/*
+!logs/.gitkeep
+assets/*
+!assets/.gitkeep
+
+# Local credentials and job artifacts
+.env.*
+!.env.example
+/McDonalds_*
+/stress_test.wav

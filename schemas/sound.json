@@ -1,0 +1,35 @@
+{
+  "type": "object",
+  "required": [
+    "segments"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "segments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "text",
+          "pause"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "pause": {
+            "enum": [
+              "none",
+              "comma",
+              "sentence"
+            ]
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 4000
+    }
+  }
+}

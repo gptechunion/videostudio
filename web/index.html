@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>VideoStudio</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#projects"><span class="brand-icon" aria-hidden="true">▶</span><span>VideoStudio</span></a>
+    <nav aria-label="Навигация">
+      <a href="#projects"><span aria-hidden="true">▤</span> Проекты</a>
+      <a href="#prompts"><span aria-hidden="true">⌘</span> Промпты</a>
+      <a href="#settings"><span aria-hidden="true">⚙</span> Настройки</a>
+    </nav>
+    <div class="local"><span></span> Локальная студия</div>
+  </aside>
+
+  <main>
+    <section id="projects" class="view">
+      <header class="page-header">
+        <div><h1>Проекты</h1><p>Создание и монтаж видео</p></div>
+        <button class="primary" data-open="create">＋ Новый проект</button>
+      </header>
+      <div id="project-list" class="project-list" aria-label="Список проектов"></div>
+      <div id="project-content"></div>
+    </section>
+
+    <section id="prompts" class="view" hidden>
+      <header class="page-header">
+        <div><h1>Промпты</h1><p>Инструкции для каждой роли в производстве видео</p></div>
+      </header>
+      <div class="prompt-layout">
+        <div id="role-list" class="role-list panel" aria-label="Роли"></div>
+        <section id="prompt-editor" class="panel editor" hidden>
+          <header class="section-header">
+            <div><h2 id="role-title"></h2><p id="prompt-file" class="mono"></p></div>
+            <span id="role-type" class="badge"></span>
+          </header>
+          <div id="prompt-tabs" class="tabs">
+            <button id="edit-tab" class="tab active" type="button">Текст роли</button>
+            <button id="effective-tab" class="tab" type="button">Итоговый промпт</button>
+          </div>
+          <p id="prompt-note" class="subtle"></p>
+          <form id="prompt-form">
+            <label class="sr-only" for="prompt-text">Текст роли</label>
+            <textarea id="prompt-text" class="prompt-text" spellcheck="false" required></textarea>
+            <div class="form-actions">
+              <span id="prompt-state" class="subtle"></span>
+              <div><button type="button" id="reload-prompt">Вернуть сохранённый</button> <button class="primary">Сохранить</button></div>
+            </div>
+          </form>
+          <div id="effective-panel" hidden>
+            <p id="context-docs" class="subtle"></p>
+            <pre id="effective-text"></pre>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section id="settings" class="view" hidden>
+      <header class="page-header">
+        <div><h1>Настройки</h1><p>Модели Azure Foundry и озвучка Azure Speech</p></div>
+      </header>
+      <form id="settings-form">
+        <div class="settings-grid">
+          <section class="panel stack">
+            <h2>Azure Foundry</h2>
+            <label>Endpoint <input name="base_url" type="url" placeholder="https://resource.openai.azure.com/openai/v1"></label>
+            <label>Развёртывание модели <input name="deployment" placeholder="Имя развёртывания"></label>
+            <label>API-ключ <span id="foundry-key-status" class="subtle"></span>
+              <input name="foundry_key" type="password" autocomplete="new-password" placeholder="Введите для замены">
+            </label>
+            <details><summary>Модели по ролям</summary><dl id="role-models"></dl></details>
+          </section>
+          <section class="panel stack">
+            <h2>Azure Speech</h2>
+            <div class="field-pair">
+              <label>Регион <input name="region" placeholder="eastus"></label>
+              <label>Язык озвучки <select name="language"></select></label>
+            </div>
+            <label>Голос <input name="voice" required></label>
+            <label>API-ключ <span id="speech-key-status" class="subtle"></span>
+              <input name="speech_key" type="password" autocomplete="new-password" placeholder="Введите для замены">
+            </label>
+            <div class="field-pair">
+              <label>Темп <input name="rate" required placeholder="+28%"></label>
+              <label>Пауза в начале, мс <input name="intro_ms" type="number" min="0" required></label>
+              <label>Пауза в конце, мс <input name="outro_ms" type="number" min="0" required></label>
+              <label>Между фразами, мс <input name="sentence_ms" type="number" min="0" required></label>
+              <label>После запятой, мс <input name="comma_ms" type="number" min="0" required></label>
+            </div>
+          </section>
+        </div>
+        <div class="settings-actions"><button class="primary">Сохранить настройки</button></div>
+      </form>
+    </section>
+  </main>
+
+  <dialog id="create-dialog">
+    <form id="create-form" class="stack">
+      <header class="section-header"><h2>Новый проект</h2><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></header>
+      <label>Исходный материал
+        <select name="mode">
+          <option value="topic">Тема и бриф</option><option value="script">Готовый сценарий</option>
+          <option value="ssml">Разметка SSML</option><option value="audio">Озвучка WAV</option>
+        </select>
+      </label>
+      <label id="create-text-label"><span id="input-label">Тема и бриф</span><textarea name="content" rows="5" required placeholder="О чём ролик?"></textarea></label>
+      <label id="create-wav-label" hidden>Выберите PCM WAV <input name="audio" type="file" accept=".wav,audio/wav,audio/x-wav"></label>
+      <div class="field-pair">
+        <label>Язык <select name="language"></select></label>
+        <label>Кадров в секунду <input name="fps" type="number" min="1" max="240" value="60" required></label>
+      </div>
+      <label class="checkbox"><input type="checkbox" name="review"> Показать сценарий на согласование</label>
+      <div class="form-actions end"><button type="button" data-close>Отмена</button><button class="primary">Создать</button></div>
+    </form>
+  </dialog>
+  <dialog id="revise-dialog">
+    <form id="revise-form" class="stack">
+      <header class="section-header"><h2 id="revise-title"></h2><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></header>
+      <label id="scene-field" hidden>Сцена <select name="scene"></select></label>
+      <label><span id="revise-label"></span><textarea name="text" rows="7" required></textarea></label>
+      <div class="form-actions end"><button type="button" data-close>Отмена</button><button class="primary">Сохранить</button></div>
+    </form>
+  </dialog>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

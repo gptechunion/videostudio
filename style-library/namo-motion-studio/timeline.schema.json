@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "fps",
+    "durationFrames",
+    "audioSeconds",
+    "timingQuality",
+    "scenes"
+  ],
+  "properties": {
+    "fps": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "durationFrames": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "audioSeconds": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "timingQuality": {
+      "enum": [
+        "measured",
+        "approximate",
+        "mixed"
+      ]
+    },
+    "scenes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "startFrame",
+          "endFrame",
+          "voice",
+          "purpose",
+          "visual",
+          "events"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "startFrame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "endFrame": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "voice": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "visual": {
+            "type": "string"
+          },
+          "transition": {
+            "type": "string"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "frame",
+                "action"
+              ],
+              "properties": {
+                "frame": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "action": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "timingQuality": {
+                  "enum": [
+                    "measured",
+                    "approximate"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

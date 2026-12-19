@@ -1,0 +1,33 @@
+foundry:
+  base_url_env: VS_FOUNDRY_BASE_URL
+  deployment_env: VS_FOUNDRY_DEPLOYMENT
+  # Override settings independently for script, concept, sound, board or edit.
+  # Example: edit: {base_url_env: VS_EDIT_URL, key_env: VS_EDIT_KEY, deployment: my-editor}
+  key_env: VS_FOUNDRY_API_KEY
+  roles:
+    script: {deployment: DeepSeek-V4-Pro}
+    concept: {deployment: videostudio-kimi-k31}
+    sound: {deployment: DeepSeek-V4-Pro}
+    # Low temperature keeps layout decisions close to the reference instead of reinventing them each run.
+    board: {deployment: DeepSeek-V4-Pro, temperature: 0.3}
+    edit: {deployment: DeepSeek-V4-Pro, temperature: 0.2}
+  # Board and edit return long structured answers; slower deployments need several minutes.
+  timeout_seconds: 360
+limits:
+  # Optional tariff estimates in your billing currency; null means unknown.
+  input_per_million_tokens: null
+  output_per_million_tokens: null
+  tts_per_million_characters: null
+  stt_per_hour: null
+language: ru-RU
+voices:
+  ru-RU:
+    name: ru-RU-DmitryNeural
+    rate: "+28%"
+    intro_ms: 600
+    outro_ms: 500
+    sentence_ms: 120
+    comma_ms: 70
+render:
+  concurrency: 2
+  timeout_seconds: 3600

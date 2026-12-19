@@ -1,0 +1,10 @@
+.env
+.runtime
+.venv
+**/node_modules
+**/__pycache__
+projects
+assets
+logs
+*.zip
+.git

@@ -1,0 +1,24 @@
+name: videostudio-isolated
+services:
+  studio:
+    build: .
+    working_dir: /opt/videostudio
+    command: ["gateway", "run"]
+    environment:
+      HERMES_HOME: /opt/data
+      HERMES_DASHBOARD: "0"
+      HERMES_MEDIA_ALLOW_DIRS: /opt/videostudio/projects
+    shm_size: 1gb
+    volumes:
+      - studio-home:/opt/data
+      - ./projects:/opt/videostudio/projects
+      - ./assets:/opt/videostudio/assets
+      - ./config.yaml:/opt/videostudio/config.yaml:ro
+      - type: bind
+        source: ./.env
+        target: /opt/videostudio/.env
+        read_only: true
+        bind:
+          create_host_path: false
+volumes:
+  studio-home: {}

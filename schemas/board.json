@@ -1,0 +1,51 @@
+{
+  "type": "object",
+  "required": [
+    "scenes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "firstWord",
+          "cueWord",
+          "title",
+          "purpose",
+          "visual"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "firstWord": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cueWord": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 44,
+            "not": {
+              "pattern": "(?i)^\\s*(хук|hook|сетап|setup|story|история|ре-?хук|re-?hook|объяснение|explanation|пейофф|payoff|развязка|итог|вывод|cta|сцена\\s*\\d+)\\s*[:—–-]"
+            }
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1
+          },
+          "visual": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 100
+    }
+  }
+}

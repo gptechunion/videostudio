@@ -1,0 +1,201 @@
+"""One writer per project; status, versions and quotas survive worker restarts."""
+import hashlib
+import json
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from filelock import FileLock
+
+from pipeline import Production
+from studio import CFG, ROOT, STYLE, read, save
+
+STAGES = ("script", "concept", "sound", "voice", "board", "edit", "render")
+
+
+def dependencies(mode):
+    graph = {"script": (), "concept": ("script",), "sound": ("script",), "voice": ("sound",),
+             "board": ("script", "concept", "voice"), "edit": ("board", "voice"), "render": ("edit", "voice")}
+    if mode == "audio":
+        del graph["sound"]
+        graph["voice"] = ("script",)
+    return graph
+
+
+def lock(root):
+    return FileLock(str(root / "worker.lock"), timeout=0)
+
+
+def invalidate(state, stage, graph):
+    stale = {stage}
+    for name, deps in graph.items():
+        if stale.intersection(deps):
+            stale.add(name)
+    for name in stale:
+        state["done"].pop(name, None)
+        state.get("approved", {}).pop(name, None)
+    state["status"] = "ready"
+    state.pop("error", None)
+
+
+class Paused(Exception):
+    pass
+
+
+class Job:
+    def __init__(self, root):
+        self.root = root
+        self.state = read(root / "state.json")
+        self.brief = self.state["brief"]
+        self.graph = dependencies(self.brief["mode"])
+        self.mutex = threading.RLock()
+
+    def commit(self):
+        save(self.root / "state.json", self.state)
+
+    def cancelled(self):
+        if (self.root / "cancel").exists():
+            raise InterruptedError("Задача остановлена")
+
+    def usage(self, name, amount):
+        with self.mutex:
+            self.cancelled()
+            totals = self.state.setdefault("usage", {})
+            if name == "tokens":
+                for k in ("prompt_tokens", "completion_tokens"):
+                    totals[k] = totals.get(k, 0) + amount.get(k, 0)
+            else:
+                total = totals.get(name, 0) + amount
+                totals[name] = total
+            self.commit()
+
+    def fingerprint(self, stage):
+        import inspect
+        # Only the stage's own method (and the shared model call) counts, so editing one stage keeps the others.
+        def source(fn):
+            try:
+                return inspect.getsource(fn)
+            except (TypeError, OSError):
+                return repr(fn)
+        # The shared model call only retries and repairs answers; changing it must not discard approved results.
+        code = [source(getattr(Production, stage))]
+        files = [ROOT / "tools/validation.py"]
+        # Block checks only accept or reject an answer; timing and continuity run at render.
+        # So fixing tools/blocks.py re-renders the accepted design instead of asking the editor model again.
+        if stage == "render":
+            files.append(ROOT / "tools/blocks.py")
+        if stage == "script" and self.brief.get("input"):
+            files.append(self.root / self.brief["input"])
+        if stage == "concept" and self.brief.get("visual_reference"):
+            files.append(self.root / self.brief["visual_reference"])
+        if stage == "render":
+            files += list((ROOT / "renderer/src").glob("*")) + [ROOT / "renderer/render.mjs",
+                      ROOT / "tools/render.py", ROOT / "renderer/package-lock.json"]
+        if stage in ("script", "voice"):
+            files.append(ROOT / "providers/azure_speech.py")
+        if stage in ("concept", "board", "edit", "render"):
+            files += sorted(STYLE.glob("*"))
+        if stage in ("voice", "board", "sound"):
+            files.append(ROOT / "tools/audio_analysis.py")
+        from pipeline import ROLES
+        from studio import ENV
+        identity = []
+        uses_model = stage in ROLES and not (
+            (stage == "script" and self.brief["mode"] != "topic") or
+            (stage == "sound" and self.brief["mode"] == "ssml"))
+        if uses_model:
+            cfg = {**CFG["foundry"], **CFG["foundry"]["roles"].get(stage, {})}
+            identity = [cfg.get("deployment") or ENV.get(cfg["deployment_env"]), ENV.get(cfg["base_url_env"])]
+            files += list((ROOT / "agents").glob("*-" + ROLES[stage] + ".md"))
+            files += [ROOT / "schemas" / (stage + ".json"), ROOT / "providers/azure_foundry.py"]
+        if stage == "sound" and self.brief["mode"] != "ssml":
+            identity.append(CFG["voices"][self.brief["language"]])
+        if (stage, self.brief["mode"]) in (("sound", "ssml"), ("voice", "audio")):
+            identity.append(CFG["voices"][self.brief["language"]]["intro_ms"])
+        if stage in ("board", "edit") and self.brief.get("direction"):
+            identity.append(self.brief["direction"])
+        if stage == "edit" and self.brief.get("edit_direction"):
+            identity.append(["editor", self.brief["edit_direction"]])
+        digest = hashlib.sha256(json.dumps([identity, code]).encode())
+        for path in files:
+            with path.open("rb") as f:
+                digest.update(hashlib.file_digest(f, "sha256").digest())
+        return digest.hexdigest()
+
+    def stage(self, name):
+        self.cancelled()
+        begin = time.monotonic()
+        version = name + "-" + uuid.uuid4().hex
+        dest = self.root / "versions" / version
+        dest.mkdir(parents=True)
+        with self.mutex:
+            inputs = {k: self.root / "versions" / self.state["done"][k]["version"] for k in self.graph[name]}
+            self.state["active"].append(name)
+            self.commit()
+        try:
+            production = Production(self.root, self.brief, inputs, self.usage, self.cancelled)
+            fingerprint = self.fingerprint(name)
+            getattr(production, name)(dest)
+            self.cancelled()
+            with self.mutex:
+                self.state["done"][name] = {"version": version, "fingerprint": fingerprint,
+                    "files": [p.name for p in dest.iterdir() if p.is_file()],
+                    "seconds": round(time.monotonic() - begin, 2)}
+        except Exception as exc:
+            with self.mutex:
+                self.state.setdefault("failures", []).append({"stage": name, "attempt": version,
+                    "seconds": round(time.monotonic() - begin, 2), "error": str(exc)})
+            raise
+        finally:
+            with self.mutex:
+                self.state["active"].remove(name)
+                self.commit()
+
+    def run(self, target, resume=False):
+        if target not in self.graph:
+            raise ValueError(f"Этап {target} пропущен для этого входа")
+        if resume:
+            (self.root / "cancel").unlink(missing_ok=True)
+        self.state.update(status="running", active=[])
+        self.state.pop("error", None)
+        self.commit()
+        try:
+            self.cancelled()
+            for name in self.graph:
+                entry = self.state["done"].get(name)
+                if entry and (entry["fingerprint"] != self.fingerprint(name) or not all(
+                        (self.root / "versions" / entry["version"] / f).is_file() for f in entry["files"])):
+                    invalidate(self.state, name, self.graph)
+            self.state["status"] = "running"
+            self.commit()
+            needed = {target}
+            for name in reversed(self.graph):
+                if name in needed:
+                    needed.update(self.graph[name])
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                while needed.difference(self.state["done"]):
+                    self.cancelled()
+                    ready = [n for n, deps in self.graph.items() if n in needed and n not in self.state["done"]
+                             and all(d in self.state["done"] for d in deps)]
+                    allowed = [n for n in ready if all(self.approved(d) for d in self.graph[n])]
+                    if not allowed:
+                        raise Paused
+                    futures = [pool.submit(self.stage, n) for n in allowed]
+                    for future in futures:
+                        future.result()
+            self.state["status"] = ("awaiting_approval" if not self.approved(target) else
+                                    "complete" if target == "render" else "ready")
+        except Paused:
+            self.state["status"] = "awaiting_approval"
+        except InterruptedError:
+            self.state["status"] = "cancelled"
+        except Exception as exc:
+            self.state.update(status="failed", error=str(exc))
+            raise
+        finally:
+            self.commit()
+
+    def approved(self, name):
+        return name not in self.brief["review"] or self.state["approved"].get(name) == self.state["done"][name]["version"]
