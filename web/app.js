@@ -1,19 +1,19 @@
 const $ = (selector) => document.querySelector(selector);
 const stageNames = {
-  motion_concept: "Editorial · режиссёр", motion_board: "Editorial · сценарные титры", motion_edit: "Editorial · композиция",
-  script: "Сценарист", concept: "Режиссёр", sound: "Режиссёр звука", voice: "Актёр озвучки",
-  board: "Режиссёр монтажа звука", edit: "Монтажёр", render: "Рендер",
+  motion_concept: "Визуальный стиль", motion_board: "Текст на экране", motion_edit: "Оформление сцен",
+  script: "Сценарист", concept: "Режиссёр", sound: "Произношение и паузы", voice: "Голос диктора",
+  board: "Режиссёр монтажа звука", edit: "Монтажёр", render: "Сборка видео",
 };
 const stageActions = {
-  script: "Сценарий", concept: "Визуальная концепция", sound: "Разметка озвучки",
-  voice: "Синтез речи", board: "Раскадровка", edit: "Монтаж", render: "Готовый ролик",
+  script: "Сценарий", concept: "Выбор оформления", sound: "Подготовка речи",
+  voice: "Озвучка", board: "План сцен", edit: "Монтаж", render: "Готовый ролик",
 };
 const statusNames = {
   ready: "Готов к запуску", running: "В работе", complete: "Готово", failed: "Ошибка",
   awaiting_approval: "На согласовании", cancelled: "Остановлен", interrupted: "Прерван",
   done: "Готово", pending: "Ожидает",
 };
-const inputNames = {topic: "Тема и бриф", script: "Готовый сценарий", ssml: "Разметка SSML", audio: "Озвучка WAV"};
+const inputNames = {topic: "Тема видео", script: "Готовый сценарий", ssml: "Текст с настройками речи (SSML)", audio: "Запись голоса"};
 const promptOrder = ["script", "motion_concept", "sound", "voice", "motion_board", "motion_edit"];
 let currentView;
 let selectedProject;
@@ -54,17 +54,29 @@ async function task(fn) {
   try { return await fn(); }
   catch (err) { notice(err.message, true); }
 }
+function friendlyError(message) {
+  if (!message) return 'Не удалось выполнить действие. Повторите попытку.';
+  const line = message.split('\n')[0];
+  if (/^(Проверьте настройки Azure Foundry для ролей )/.test(line))
+    return 'Откройте настройки и проверьте адрес, модель и ключ Azure Foundry.';
+  if (/endpoint ресурса Azure/.test(line)) return 'Укажите HTTPS-адрес Azure Foundry с окончанием /openai/v1.';
+  if (/Промпт не может/.test(line)) return 'Введите инструкцию перед сохранением.';
+  if (/^[^а-яё]*$/i.test(line)) return 'Студия не смогла выполнить действие. Проверьте исходные данные и подключение к Azure.';
+  return line;
+}
 async function api(path, data) {
   const response = await fetch("/api" + path, data === undefined ? {} : {
     method: "POST", headers: {"Content-Type": "application/json", "X-VideoStudio": "local"},
     body: JSON.stringify(data),
-  });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error || "Запрос не выполнен.");
+  }).catch(() => { throw new Error("Нет связи со студией. Проверьте, что VideoStudio запущена, и повторите попытку."); });
+  const body = await response.json().catch(() => { throw new Error("Не удалось прочитать ответ студии. Обновите страницу."); });
+  if (!response.ok) throw new Error(friendlyError(body.error));
   return body;
 }
 
 const paths = {
+  help:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20 M9 9a3 3 0 1 1 4.5 2.6Q12 12.4 12 14 M12 17h.01',
+  download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   studio:'M4 5h16v14H4z M10 9l5 3-5 3z',
   library:'M3 4h7v7H3z M14 4h7v7h-7z M3 15h7v6H3z M14 15h7v6h-7z',
   sliders:'M3 7h4m4 0h10M3 17h10m4 0h4 M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
@@ -97,17 +109,21 @@ let items=[], mode='script', sampleIndex=0;
 const forms=$("#create-form").elements;
 const when = seconds => Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 const samples=[
-  ['Почему тратим<br>больше?', 'pink', 'M15 42h70v16H15zM21 58v29h58V58M49 42v45M49 41C6 38 22 4 39 21Q47 30 49 41C92 38 76 4 60 21Q51 31 49 41Z'],
+  ['Почему мы тратим<br>больше?', 'pink', 'M15 42h70v16H15zM21 58v29h58V58M49 42v45M49 41C6 38 22 4 39 21Q47 30 49 41C92 38 76 4 60 21Q51 31 49 41Z'],
   ['Что в корзине?', 'lime', 'M11 17h13l12 48h42l10-34H30M45 80a5 5 0 1 1-10 0 5 5 0 1 1 10 0M78 80a5 5 0 1 1-10 0 5 5 0 1 1 10 0'],
   ['Рост выручки','orange','M15 85V57h15v28zM43 85V45h15v40zM71 85V30h15v55z M15 41l24-18 13 4 25-17m-16 0h16v14']
 ];
-function sample(index) {
-  sampleIndex=(index+samples.length)%samples.length;
-  const [title,color,drawing]=samples[sampleIndex];
+function poster(index) {
+  const [title,color,drawing]=samples[index];
   const card=el('div',{className:'poster '+color});
   // Sample artwork is local and independent of the user's script.
   card.innerHTML='<strong>'+title+'</strong><div><svg viewBox="0 0 100 100"><path d="'+drawing+'"/></svg></div>';
-  $('#sample').replaceChildren(card);
+  return card;
+}
+function sample(index) {
+  sampleIndex=(index+samples.length)%samples.length;
+  $('#sample-number').textContent='Кадр '+(sampleIndex+1)+' из '+samples.length;
+  $('#sample').replaceChildren(poster(sampleIndex));
   $('#dots').replaceChildren(...samples.map((_,i)=>{
     const dot=button('',()=>sample(i),i===sampleIndex?'chosen':'');
     dot.ariaLabel='Кадр '+(i+1);return dot;
@@ -125,15 +141,23 @@ music.onpause=()=>{listen.replaceChildren(icon('play'));listen.setAttribute('ari
 listen.onclick=()=>task(async()=>{if(music.paused) await music.play(); else music.pause();});
 function updateConfig(c) {
   const ready=c.speech_configured && c.region && Object.values(c.ready).every(Boolean);
-  $('#connection').textContent=ready?'Azure настроен':'Настроить Azure';
+  $('#connection').textContent=ready?'Azure настроен':'Подключить Azure';
+  $('#connection').title='Проверяем заполнение настроек. Доступ к Azure проверяется при запуске видео.';
+  $('#setup-note').hidden=Boolean(ready);
   $('#connection').classList.toggle('connected',Boolean(ready));
   const name=c.voices[c.default_language].name.split('-').at(-1).replace('Neural','');
+  const fixedVoice=['audio','ssml'].includes(mode);
+  if(fixedVoice) $('.voice').removeAttribute('href');
+  else $('.voice').href='#settings';
+  $('.voice>span:last-child').hidden=fixedVoice;
   $('#voice-name').textContent=mode==='audio'?'Из файла':mode==='ssml'?'Из SSML':name==='Dmitry'?'Дмитрий':name;
 }
 async function showView() {
   const [hash,id]=location.hash.slice(1).split('/');
   currentView=['projects','prompts','settings','video'].includes(hash)?hash:'studio';
   music.pause();
+  document.title=({studio:'Создать видео',projects:'Мои видео',settings:'Настройки',prompts:'Инструкции ИИ',video:'Проект'})[currentView]+' · VideoStudio';
+  if(hash==='guide' || (currentView==='studio' && !guideSeen)) openGuide();
   document.querySelectorAll('.view').forEach(s=>{s.hidden=s.id!==currentView;});
   document.querySelectorAll('.topbar a').forEach(a=>{
     if(a.hash==='#'+(currentView==='video'?'projects':currentView)) a.setAttribute('aria-current','page');
@@ -179,7 +203,13 @@ function gallery(node,rows) {
     return card;
   });
   node.replaceChildren(...cards);
-  if(!cards.length) node.append(caption(items.length?'Ничего не найдено':'Здесь появится первое видео.'));
+  if(!cards.length) {
+    const empty=el('div',{className:'empty'},caption(items.length?'Видео с таким названием не найдено.':'Здесь появятся ваши проекты и готовые видео.'));
+    if(items.length) empty.append(button('Сбросить поиск',()=>{$('#search').value='';drawLibrary();},'link'));
+    else if(currentView==='projects') empty.append(el('a',{className:'link',href:'#studio'},'Создать первое видео'));
+    else empty.append(button('Как создать видео',openGuide,'link'));
+    node.append(empty);
+  }
 }
 function drawLibrary(){
   if(currentView==='studio') gallery($('#recent'),items.slice(0,4));
@@ -190,7 +220,15 @@ async function refreshProjects(){
   const view=currentView;
   if(view==='video'){
     const id=selectedProject;
-    const data=await api('/projects/'+id);
+    let data;
+    try { data=await api('/projects/'+id); }
+    catch(err) {
+      if(view===currentView && id===selectedProject && !project){
+        $('#project-content').replaceChildren(caption(err.message),button('Загрузить снова',refreshProjects));
+        return;
+      }
+      throw err;
+    }
     if(view===currentView && id===selectedProject) showProject(data);
     return;
   }
@@ -219,6 +257,8 @@ function showProject(data){
   const title=data.brief.title||data.brief.topic||data.script||'Моя озвучка';
   const h=el('header',{className:'page-header'},el('h1',{className:'project-title'},shortTitle(title)),badge(data.status));
   const main=el('section',{className:'panel stack'});
+  const steps={...stageActions};
+  if(data.brief.mode==='audio') Object.assign(steps,{script:'Распознавание речи',voice:'Подготовка записи'});
   const preview=el('section',{className:'screen'});
   const hasVideo=data.artifacts.includes('video.mp4');
   const actions=el('div',{className:'toolbar'});
@@ -232,10 +272,23 @@ function showProject(data){
     download.className='primary';
     preview.append(video,download);
   } else {
-    preview.append(icon('layers'),el('strong',{},data.active.length?data.active.map(k=>stageActions[k]).join(' · '):statusNames[data.status]));
+    preview.append(icon('layers'),el('strong',{},data.active.length?data.active.map(k=>steps[k]).join(' · '):statusNames[data.status]));
     if(busy) preview.append(el('progress',{max:100,...(data.percent==null?{}:{value:data.percent})}),caption(data.percent==null?'Идёт подготовка…':data.percent+'%'));
   }
-  if(data.error||data.worker_error) main.append(el('p',{className:'error'},(data.error||data.worker_error).split('\n')[0]));
+  if(data.error||data.worker_error) {
+    const raw=data.error||data.worker_error;
+    const message=friendlyError(raw);
+    main.append(el('p',{className:'error'},message));
+    if(raw!==message) main.append(el('details',{},el('summary',{},'Подробности ошибки'),el('pre',{},raw)));
+  }
+  if(!archive && !ready) {
+    if(busy) main.append(caption('Можно перейти в «Мои видео». Студия продолжит работу, пока запущена на компьютере.'));
+    else if(approved.length) main.append(caption(['audio','ssml'].includes(data.brief.mode)?
+      'Проверьте текст. Для замены записи или файла создайте новое видео.':
+      'Прочитайте сценарий ниже. При необходимости измените его, затем утвердите текст для озвучки.'));
+    else if(!stopped) main.append(caption('Нажмите «Запустить», чтобы продолжить сборку видео.'));
+  }
+
   if(!archive) {
     if(busy) actions.append(button('Остановить',()=>action('cancel'),'danger',stopped));
     else if(approved.length) approved.forEach(stage=>actions.append(button('Утвердить и продолжить',()=>action('approve',{stage,continue:true}),'primary')));
@@ -244,20 +297,22 @@ function showProject(data){
   if(!archive && !ready){
     main.append(el('h2',{},'Подготовка видео'),el('ol',{className:'stage-list'},...data.stages.map(stage=>{
       const status=data.active.includes(stage)?'running':approved.includes(stage)?'awaiting_approval':data.done[stage]?'done':'pending';
-      return el('li',{className:'stage'},el('span',{className:'stage-dot '+status}),el('span',{},stageActions[stage]),caption(statusNames[status]));
+      return el('li',{className:'stage'},el('span',{className:'stage-dot '+status}),el('span',{},steps[stage]),caption(statusNames[status]));
     })));
   }
   if(data.script){
     const script=el('details',{open:!ready},el('summary',{},'Сценарий'),el('pre',{className:'script-preview'},data.script));
     if(!busy&&!archive&&['topic','script'].includes(data.brief.mode))script.append(button('Изменить сценарий',()=>revise('set-script')));
     main.append(script);
-    if(!busy) actions.append(button('Новая версия по тексту',()=>{
+    if(!busy) actions.append(button('Скопировать текст в студию',()=>{
+      if((mode==='script'?forms.content.value:drafts.script).trim()&&!confirm('Заменить черновик в студии текстом этого проекта?'))return;
       chooseMode('script');forms.content.value=data.script;count();location.hash='studio';
     }));
   }
   main.append(actions);
   if(data.timeline?.length && !archive){
     main.append(el('h2',{},'Сцены'));
+    if(video) main.append(caption('Нажмите на сцену для просмотра. «Заголовок» меняет текст на экране, «Графика» — оформление сцены.'));
     const rows=el('div',{className:'timeline'});
     data.timeline.forEach((s,i)=>{
       const name=data.scene_titles[s.id];
@@ -286,18 +341,18 @@ function showProject(data){
   }
   if(ready){
     const files=el('div',{className:'artifact-list'});
-    for(const [key,label] of Object.entries({'grid.jpg':'Лист кадров','motion.jpg':'Движение','captions.srt':'Субтитры','music.wav':'Музыка','voiceover.wav':'Голос','sources.zip':'Исходники ZIP'})){
+    for(const [key,label] of Object.entries({'grid.jpg':'Все сцены (JPG)','motion.jpg':'Кадры анимации (JPG)','captions.srt':'Субтитры (SRT)','music.wav':'Музыка','voiceover.wav':'Голос','sources.zip':'Скачать исходники (ZIP)'})){
       if(data.artifacts.includes(key))files.append(artifact(data,key,label));
     }
-    if(!data.artifacts.includes('sources.zip'))files.append(button('Собрать ZIP',()=>action('export'),'link',busy));
-    main.append(files);
+    if(!data.artifacts.includes('sources.zip'))files.append(button('Подготовить архив исходников',()=>action('export'),'link',busy));
+    main.append(el('h2',{},'Скачать материалы'),files);
     const other=data.artifacts.filter(k=>!['grid.jpg','motion.jpg','captions.srt','music.wav','voiceover.wav','sources.zip','video.mp4'].includes(k));
-    main.append(el('details',{},el('summary',{},'Файлы и проверка'),el('div',{className:'artifact-list'},...other.map(k=>artifact(data,k)))));
+    main.append(el('details',{},el('summary',{},'Технические файлы и отчёты'),el('div',{className:'artifact-list'},...other.map(k=>artifact(data,k)))));
   }
   if(!archive) {
-    const select=el('select',{ariaLabel:'Этап'},...data.stages.map(s=>option(s,stageActions[s])));
+    const select=el('select',{ariaLabel:'Этап'},...data.stages.map(s=>option(s,steps[s])));
     select.value='render';
-    main.append(el('details',{},el('summary',{},'Управление этапами'),el('div',{className:'toolbar'},select,
+    main.append(el('details',{},el('summary',{},'Повторить отдельный этап'),caption('Студия заново выполнит выбранный этап. Последующие этапы потребуется запустить снова. Возможны расходы в Azure.'),el('div',{className:'toolbar'},select,
       button('Повторить этап',()=>action('rerun',{stage:select.value}),'',busy||stopped))));
   }
   $('#project-content').replaceChildren(h,el('div',{className:'detail-grid'},main,preview));
@@ -307,8 +362,9 @@ async function action(name, fields = {}) {
   const id = selectedProject;
   const data = await api("/projects/" + id + "/actions", {action: name, ...fields});
   if (selectedProject === id) showProject(data);
-  if (name === "export") notice("Исходники собраны.");
-  if (name === "cancel") notice("Отправлена команда остановки.");
+  if (name === "export") notice("Готовим архив. Ссылка появится в разделе «Скачать материалы».");
+  if (name === "scene") notice("Обновляем графику. Когда сцена будет готова, нажмите «Запустить».");
+  if (name === "cancel") notice("Останавливаем работу. Позже её можно продолжить.");
   await refreshProjects();
 }
 
@@ -318,11 +374,14 @@ function revise(kind, sceneId) {
   const scene = kind === "scene";
   const title = kind === "title";
   $("#revise-title").textContent = title ? "Изменить заголовок" : scene ? "Переделать сцену" : "Изменить сценарий";
-  $("#revise-label").textContent = title ? "До 5 слов и 44 знаков. Выделите *главное* звёздочками. Очистите для сброса." :
-    scene ? "Что изменить" : "Новый текст";
+  $("#revise-label").textContent = title ? "Заголовок без цифр и знаков валюты" :
+    scene ? "Что изменить в оформлении?" : "Текст для диктора";
+  $("#revise-hint").textContent = title ? "До 5 слов и 44 знаков. Обрамите *главное* звёздочками. Чтобы вернуть исходный заголовок, очистите поле." :
+    scene ? "Например, замените корзину на подарок. ИИ изменит только выбранную сцену. Затем нажмите «Запустить»." :
+    "После сохранения нажмите «Запустить». Студия заново подготовит озвучку и сцены.";
   $("#scene-field").hidden = !scene && !title;
-  form.elements.scene.replaceChildren(...project.scenes.filter(id=>id!=="cta").map((id) =>
-    option(id, id+" · "+project.scene_titles[id].replaceAll("*",""))));
+  form.elements.scene.replaceChildren(...project.scenes.filter(id=>id!=="cta").map((id,i) =>
+    option(id, "Сцена "+(i+1)+" · "+project.scene_titles[id].replaceAll("*",""))));
   if(sceneId)form.elements.scene.value=sceneId;
   form.elements.text.required = !title;
   form.elements.scene.onchange = () => {
@@ -370,10 +429,10 @@ function displayPrompt(data) {
   $("#prompt-tabs").hidden = data.stage === "voice";
   $("#prompt-text").value = data.content;
   $("#prompt-note").textContent = data.stage === "voice" ?
-    "Документация роли. Голос и паузы задаются в настройках Speech." : "";
+    "Это справочный текст. Чтобы изменить голос, скорость или паузы, откройте настройки." : "";
   $("#context-docs").textContent = data.documents.length ?
-    "Сохранённый текст роли, материалы Namo (" + data.documents.join(", ") + ") и схема ответа." :
-    "Сохранённый текст роли и схема ответа.";
+    "Инструкция, правила оформления (" + data.documents.join(", ") + ") и схема ответа." :
+    "Сохранённая инструкция и формат ответа ИИ.";
   $("#effective-text").textContent = data.effective || "";
   document.querySelectorAll("#role-list button").forEach((control) => {
     const active = control.dataset.stage === data.stage;
@@ -401,7 +460,7 @@ function displaySettings(data, language = data.default_language) {
   for (const key of ["foundry_key", "speech_key"]) form.elements[key].value = "";
   $("#foundry-key-status").textContent = data.foundry_configured ? "· ключ сохранён" : "· ключ не задан";
   $("#speech-key-status").textContent = data.speech_configured ? "· ключ сохранён" : "· ключ не задан";
-  form.elements.language.replaceChildren(...Object.keys(data.voices).map((key) => option(key, key)));
+  form.elements.language.replaceChildren(...Object.keys(data.voices).map((key) => option(key, key==="ru-RU"?"Русский":key)));
   form.elements.language.value = language;
   populateVoice(language);
   $("#role-models").replaceChildren(...promptOrder.filter((key) => key !== "voice")
@@ -410,7 +469,7 @@ function displaySettings(data, language = data.default_language) {
 async function loadSettings() { displaySettings(await api("/settings")); }
 
 function fileBase64(file) {
-  if (file.size > 32 * 1024 * 1024) throw new Error("Через панель можно загрузить WAV до 32 МБ.");
+  if (file.size > 32 * 1024 * 1024) throw new Error("Выберите запись WAV размером до 32 МБ.");
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",")[1]);
@@ -438,14 +497,23 @@ function chooseMode(value){
   mode=value;
   $('#create-error').hidden=true;
   document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===(mode==='ssml'?'script':mode))));
-  $('#input-label').textContent=mode==='script'?'Текст сценария':inputNames[mode];
+  $('#input-label').textContent=mode==='script'?'Текст для диктора':inputNames[mode];
+  $('#mode-tip').textContent={
+    script:'Вставьте только речь диктора, без заголовка и пометок. Можно загрузить TXT, MD или SSML.',
+    topic:'Опишите идею, аудиторию и желаемую длительность. ИИ напишет сценарий.',
+    audio:'Студия сохранит ваш голос и подберёт графику по произнесённым словам.',
+    ssml:'Студия возьмёт голос и произношение из разметки файла.'
+  }[mode];
+  $('#review-label').textContent=mode==='audio'?'Проверить распознанный текст':'Проверить текст до озвучки';
+  $('#input-label').htmlFor=mode==='audio'?'voice-file':'content';
+  $('#import').closest('label').hidden=mode==='topic';
   $('#script-editor').hidden=mode==='audio';
   $('#wav').hidden=mode!=='audio';
   $('#example').hidden=mode==='audio';
   forms.content.required=mode!=='audio';
   forms.audio.required=mode==='audio';
   forms.content.value=drafts[mode]||'';
-  forms.content.placeholder=mode==='topic'?'О чём будет видео? Расскажите, для кого оно и что важно показать…':'Вставьте готовый сценарий или напишите текст, который прочитает диктор…';
+  forms.content.placeholder=mode==='topic'?'Например, объясните за 30 секунд, как магазины выбирают размер скидки…':'Напишите или вставьте текст…';
   if(providerSettings)updateConfig(providerSettings);
   count();
 }
@@ -465,16 +533,19 @@ $('#example').onclick=()=>{
 $('#import').onchange=()=>task(async()=>{
   const file=$('#import').files[0];
   if(!file)return;
+  $('#import').value='';
   if(file.size>65536)throw new Error('Выберите текстовый файл до 64 КБ.');
+  if(!/\.(txt|md|ssml)$/i.test(file.name))throw new Error('Выберите текстовый файл TXT, MD или SSML.');
   const text=await file.text();
-  chooseMode(file.name.toLowerCase().endsWith('.ssml')?'ssml':'script');
+  const target=file.name.toLowerCase().endsWith('.ssml')?'ssml':'script';
+  if((target===mode?forms.content.value:drafts[target]).trim()&&!confirm('Заменить текст содержимым файла?'))return;
+  chooseMode(target);
   forms.content.value=text;
   count();
-  $('#import').value='';
 });
 forms.images.onchange=()=>{
   const n=forms.images.files.length;
-  $('#photo-count').textContent=n?'Выбрано '+n+' из 6':'до 6 файлов';
+  $('#photo-count').textContent=n?'Выбрано '+n+' из 6':'До 6 фото по 5 МБ';
   $('#clear-photos').hidden=!n;
 };
 $('#clear-photos').onclick=()=>{forms.images.value='';forms.images.onchange();};
@@ -497,12 +568,15 @@ onSubmit('#create-form',async form=>{
 
 onSubmit("#revise-form", async (form) => {
   const value = form.elements.text.value.trim();
-  if (!value && reviseAction !== "title") throw new Error("Введите текст.");
+  if (!value && reviseAction !== "title") {
+    $("#revise-error").textContent="Введите текст перед сохранением.";
+    return;
+  }
   const fields = reviseAction === "set-script" ? {script: value} : {scene: form.elements.scene.value, note: value};
   try { await action(reviseAction, fields); }
   catch(err) { $("#revise-error").textContent=err.message; return; }
   $("#revise-dialog").close();
-  if (reviseAction === "title") notice("Заголовок сохранён. Для сборки ролика нажмите «Запустить».");
+  if (reviseAction !== "scene") notice("Изменения сохранены. Для сборки видео нажмите «Запустить».");
 });
 $("#prompt-text").oninput = promptStatus;
 $("#edit-tab").onclick = () => promptTab(false);
@@ -514,7 +588,7 @@ onSubmit("#prompt-form", async () => {
     revision: selectedPrompt.revision, content: $("#prompt-text").value,
   });
   if (selectedPrompt.stage === stage) displayPrompt(data);
-  notice("Промпт сохранён.");
+  notice("Инструкция сохранена.");
 });
 $("#settings-form").elements.language.onchange = (event) => populateVoice(event.target.value);
 onSubmit("#settings-form", async (form) => {
@@ -523,6 +597,54 @@ onSubmit("#settings-form", async (form) => {
   displaySettings(await api("/settings", data), data.language);
   notice("Настройки сохранены.");
 });
+const guide = $('#guide');
+const guideKey = 'videostudio.guide.v1';
+let guideSeen = false;
+try { guideSeen = localStorage.getItem(guideKey) === 'seen'; } catch { /* Private browsing */ }
+let guideIndex;
+const guideSteps = [
+  ['С чего начать видео?', 'Есть готовый текст? Вставьте его во вкладке «Сценарий». Если есть только идея, выберите «Тема», и ИИ напишет сценарий. Свою запись в формате WAV можно загрузить во вкладке «Моя озвучка».'],
+  ['Проверьте текст и звук', 'Нажмите ▶ рядом с музыкой, чтобы её послушать. Хотите прочитать сценарий до записи голоса? Отметьте «Проверить текст до озвучки» и нажмите «Создать видео». После проверки выберите «Утвердить и продолжить».'],
+  ['Отредактируйте и скачайте', 'Откройте проект в разделе «Мои видео». Нажмите на название сцены, чтобы перейти к ней. После правок нажмите «Запустить» и дождитесь сборки. Готовое видео можно скачать в формате MP4.']
+];
+function showStep(index) {
+  guideIndex = index;
+  const art = $('.guide-art');
+  art.dataset.step = index;
+  if (index === 0) art.replaceChildren(poster(1), poster(2), poster(0));
+  if (index === 1) {
+    const wave = el('div', {className:'guide-wave'}, icon('play'));
+    for (let i=0; i<37; i++) {
+      const bar = el('i');
+      bar.style.height = (8 + Math.abs(Math.sin(i*.34)*Math.cos(i*.92))*40)+'px';
+      wave.append(bar);
+    }
+    art.replaceChildren(wave);
+  }
+  if (index === 2) art.replaceChildren(poster(2), el('strong',{},icon('download'),'Скачать MP4'));
+  $('#guide-step').textContent = 'Шаг '+(index+1)+' из '+guideSteps.length;
+  [...$('#guide-progress').children].forEach((bar,i)=>bar.classList.toggle('filled',i<=index));
+  $('#guide-title').textContent = guideSteps[index][0];
+  $('#guide-copy').textContent = guideSteps[index][1];
+  $('#guide-prev').textContent = index ? 'Назад' : 'Пропустить';
+  $('#guide-next').replaceChildren(index===guideSteps.length-1 ? 'Понятно' : 'Далее', icon('arrow'));
+  guide.scrollTop = 0;
+}
+function openGuide() {
+  music.pause();
+  $('#project-content video')?.pause();
+  showStep(0);
+  guide.showModal();
+  $('#guide-next').focus({preventScroll:true});
+}
+$('#guide-open').onclick = openGuide;
+$('#guide-prev').onclick = () => guideIndex ? showStep(guideIndex-1) : guide.close();
+$('#guide-next').onclick = () => guideIndex < guideSteps.length-1 ? showStep(guideIndex+1) : guide.close();
+guide.onclose = () => {
+  guideSeen = true;
+  if(location.hash==='#guide') history.replaceState(null,'','#studio');
+  try { localStorage.setItem(guideKey,'seen'); } catch { /* Keep the choice for this page. */ }
+};
 window.addEventListener("beforeunload", (event) => {
   if (promptDirty()) event.preventDefault();
 });
@@ -533,10 +655,11 @@ window.addEventListener('focus', () => {
     refreshProjects().catch(() => {});
   }
 });
+chooseMode('script');
 task(showView);
 setInterval(() => {
   if(document.hidden)return;
-  const activeVideo=currentView==='video' && (project?.status==='running' || project?.active.length || !project);
+  const activeVideo=currentView==='video' && (project?.status==='running' || project?.active.length);
   const activeLibrary=['studio','projects'].includes(currentView) && items.some(p=>p.status==='running');
   if(activeVideo || activeLibrary) refreshProjects().catch(() => {});
 }, 2000);

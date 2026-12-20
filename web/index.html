@@ -13,13 +13,14 @@
       <a href="#studio" class="brand" aria-label="VideoStudio">
         <svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true"><path d="M3 10Q3 3 10 5L29 14Q36 18 30 23L11 35Q3 39 3 31Z" fill="#b399ff"/><path d="M11 7Q11 0 18 4L36 15Q42 20 35 24L17 35Q11 38 11 31Z" fill="#693df5"/><path d="M17 13 28 20 17 27Z" fill="white"/></svg>
         VideoStudio</a>
-      <nav aria-label="Разделы"><a href="#studio" data-icon="studio">Студия</a><a href="#projects" data-icon="library">Мои видео</a><a href="#prompts" data-icon="sliders">Промпты</a></nav>
-      <div class="top-actions"><a href="#settings" id="connection">Azure</a><a href="#settings" class="icon-only" title="Настройки" aria-label="Настройки" data-icon="settings"></a></div>
+      <nav aria-label="Разделы"><a href="#studio" data-icon="studio">Студия</a><a href="#projects" data-icon="library">Мои видео</a><a href="#prompts" data-icon="sliders">Инструкции ИИ</a></nav>
+      <div class="top-actions"><button type="button" id="guide-open" data-icon="help" aria-label="Как создать видео"><span>Как начать</span></button><a href="#settings" id="connection">Azure</a><a href="#settings" class="icon-only" title="Настройки" aria-label="Настройки" data-icon="settings"></a></div>
     </div>
   </header>
   <main>
     <section id="studio" class="view">
-      <header class="page-header"><h1>Создать видео</h1><span class="format" data-icon="portrait">9:16 <i></i> 1080 × 1920</span></header>
+      <header class="page-header"><div><h1>Создать видео</h1><p>Выберите, с чего начать. Студия добавит графику, музыку и анимацию подписки.</p></div><span class="format" data-icon="portrait">9:16 <i></i> 1080 × 1920</span></header>
+      <aside hidden id="setup-note">Для создания видео подключите сервисы Azure. Пока можно изучить примеры и послушать музыку. <a class="link" href="#settings">Открыть настройки</a></aside>
       <div class="desk">
         <form id="create-form" class="creator panel">
           <div class="modes" role="group" aria-label="Исходный материал">
@@ -28,29 +29,31 @@
             <button type="button" data-mode="audio" data-icon="mic">Моя озвучка</button>
           </div>
           <div class="writing">
-            <div class="section-header"><label for="content" id="input-label">Текст сценария</label>
+            <div class="section-header"><label for="content" id="input-label">Текст для диктора</label>
               <button type="button" id="example" class="link" data-icon="wand">Вставить пример</button></div>
+            <p class="subtle" id="mode-tip"></p>
             <div id="script-editor" class="paper">
-              <textarea id="content" name="content" maxlength="4096" placeholder="Вставьте готовый сценарий или напишите текст, который прочитает диктор…" required></textarea>
-              <div class="paper-tools"><label class="attach" data-icon="upload">Загрузить файл<input id="import" type="file" accept=".txt,.md,.ssml" class="sr-only"></label><span id="counter">0 / 4096</span></div>
+              <textarea id="content" name="content" aria-describedby="mode-tip" maxlength="4096" placeholder="Вставьте готовый сценарий или напишите текст, который прочитает диктор…" required></textarea>
+              <div class="paper-tools"><label class="attach" data-icon="upload">Импорт текста<input id="import" type="file" accept=".txt,.md,.ssml" class="sr-only"></label><span id="counter">0 / 4096</span></div>
             </div>
-            <label id="wav" hidden>Запись голоса в формате PCM WAV<input type="file" name="audio" accept=".wav,audio/wav"></label>
+            <label id="wav" hidden>Запись голоса · WAV (PCM) до 32 МБ<input type="file" id="voice-file" name="audio" accept=".wav,audio/wav"></label>
             <div class="assets"><label class="attach" data-icon="photo">Добавить фото<input class="sr-only" name="images" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
-              <span id="photo-count">до 6 файлов</span><button type="button" hidden id="clear-photos" class="link">Убрать</button></div>
+              <span id="photo-count">До 6 фото по 5 МБ</span><button type="button" hidden id="clear-photos" class="link">Убрать</button></div>
           </div>
           <div class="sound-row">
             <a href="#settings" class="voice"><span class="mini" data-icon="wave"></span><div><small>Голос</small><strong id="voice-name">Azure Speech</strong></div><span data-icon="chevron"></span></a>
-            <div class="music"><span class="mini" data-icon="music"></span><div><small>Фоновая музыка</small><strong>Мягкое пиано</strong></div>
+            <div class="music"><span class="mini" data-icon="music"></span><div><small>Фоновая музыка</small><strong>Тихое фортепиано</strong></div>
               <button type="button" id="listen" title="Послушать музыку" aria-label="Послушать музыку" data-icon="play"></button></div>
           </div>
           <div class="creator-footer">
-            <label class="review"><input type="checkbox" name="review">Согласовать сценарий</label>
+            <label class="review"><input type="checkbox" name="review"><span id="review-label">Проверить текст до озвучки</span></label>
             <button class="primary launch" data-icon="spark">Создать видео</button>
           </div>
+          <p class="subtle cost">Создание видео использует платные сервисы Azure. Стоимость зависит от вашего тарифа.</p>
           <p class="error" id="create-error" hidden role="alert"></p>
         </form>
         <section class="demo" aria-label="Предпросмотр стиля">
-          <div class="demo-title"><span data-icon="layers">Namo Editorial</span><span>Пример стиля</span></div>
+          <div class="demo-title"><span data-icon="layers">Примеры оформления</span><span id="sample-number"></span></div>
           <div id="sample" class="sample"></div>
           <div class="demo-controls"><button type="button" class="icon-only" aria-label="Предыдущий кадр" id="back" data-icon="back"></button><div id="dots"></div><button type="button" aria-label="Следующий кадр" class="icon-only" id="forward" data-icon="chevron"></button></div>
         </section>
@@ -60,14 +63,14 @@
     </section>
     <section id="projects" class="view" hidden>
       <header class="page-header"><h1>Мои видео</h1><a class="primary" data-icon="plus" href="#studio">Создать видео</a></header>
-      <input type="search" placeholder="Найти видео" id="search" aria-label="Найти видео">
+      <input type="search" placeholder="Поиск по названию" id="search" aria-label="Поиск по названию">
       <div id="project-list" class="gallery"></div>
     </section>
     <section id="video" class="view" hidden><a class="link" href="#projects" data-icon="back">Мои видео</a><div id="project-content"></div></section>
 
     <section id="prompts" class="view" hidden>
       <header class="page-header">
-        <div><h1>Промпты</h1><p>Инструкции для каждой роли в производстве видео</p></div>
+        <div><h1>Инструкции ИИ</h1><p>Здесь можно изменить правила работы ИИ для всех проектов. Для первого видео оставьте готовые инструкции.</p></div>
       </header>
       <div class="prompt-layout">
         <div id="role-list" class="role-list panel" aria-label="Роли"></div>
@@ -77,16 +80,16 @@
             <span id="role-type" class="badge"></span>
           </header>
           <div id="prompt-tabs" class="tabs">
-            <button id="edit-tab" class="tab active" type="button">Текст роли</button>
-            <button id="effective-tab" class="tab" type="button">Итоговый промпт</button>
+            <button id="edit-tab" class="tab active" type="button">Инструкция</button>
+            <button id="effective-tab" class="tab" type="button">Что получит ИИ</button>
           </div>
           <p id="prompt-note" class="subtle"></p>
           <form id="prompt-form">
-            <label class="sr-only" for="prompt-text">Текст роли</label>
+            <label class="sr-only" for="prompt-text">Инструкция</label>
             <textarea id="prompt-text" class="prompt-text" spellcheck="false" required></textarea>
             <div class="form-actions">
               <span id="prompt-state" class="subtle"></span>
-              <div><button type="button" id="reload-prompt">Вернуть сохранённый</button> <button class="primary">Сохранить</button></div>
+              <div><button type="button" id="reload-prompt">Отменить правки</button> <button class="primary">Сохранить</button></div>
             </div>
           </form>
           <div id="effective-panel" hidden>
@@ -99,31 +102,31 @@
 
     <section id="settings" class="view" hidden>
       <header class="page-header">
-        <div><h1>Настройки</h1><p>Модели Azure Foundry и озвучка Azure Speech</p></div>
+        <div><h1>Настройки</h1><p>Здесь подключаются облачные сервисы и настраивается голос для новых видео. Оставьте поля ключей пустыми, чтобы сохранить текущие ключи.</p></div>
       </header>
       <form id="settings-form">
         <div class="settings-grid">
           <section class="panel stack">
-            <h2>Azure Foundry</h2>
-            <label>Endpoint <input name="base_url" type="url" placeholder="https://resource.openai.azure.com/openai/v1"></label>
-            <label>Резервное развёртывание <input name="deployment" placeholder="Имя развёртывания"></label>
+            <h2>Сценарий и графика</h2><p class="subtle">Скопируйте адрес, имя развёртывания модели и ключ из Azure Foundry.</p>
+            <label>Адрес сервиса (HTTPS) <input name="base_url" type="url" placeholder="https://resource.openai.azure.com/openai/v1"></label>
+            <label>Имя развёртывания по умолчанию <input name="deployment" placeholder="Имя развёртывания"></label>
             <label>API-ключ <span id="foundry-key-status" class="subtle"></span>
-              <input name="foundry_key" type="password" autocomplete="new-password" placeholder="Введите для замены">
+              <input name="foundry_key" type="password" autocomplete="new-password" placeholder="Ключ доступа Azure">
             </label>
-            <details><summary>Модели по ролям</summary><p class="subtle">Назначения в config.yaml имеют приоритет. Монтаж использует роли Editorial.</p><dl id="role-models"></dl></details>
+            <details><summary>Модели по ролям</summary><p class="subtle">Для отдельных задач можно задать модели в файле config.yaml. Они имеют приоритет над моделью по умолчанию.</p><dl id="role-models"></dl></details>
           </section>
           <section class="panel stack">
-            <h2>Azure Speech</h2>
+            <h2>Голос и речь</h2><p class="subtle">Azure Speech озвучивает текст или распознаёт слова в вашей записи. Укажите регион и ключ одного ресурса.</p>
             <div class="field-pair">
-              <label>Регион <input name="region" placeholder="eastus"></label>
+              <label>Код региона <input name="region" placeholder="eastus"></label>
               <label>Язык озвучки <select name="language"></select></label>
             </div>
-            <label>Голос <input name="voice" required></label>
+            <label>Идентификатор голоса Azure <input name="voice" required></label>
             <label>API-ключ <span id="speech-key-status" class="subtle"></span>
-              <input name="speech_key" type="password" autocomplete="new-password" placeholder="Введите для замены">
+              <input name="speech_key" type="password" autocomplete="new-password" placeholder="Ключ доступа Azure">
             </label>
             <div class="field-pair">
-              <label>Темп <input name="rate" required placeholder="+28%"></label>
+              <label>Изменение темпа, % <input name="rate" required placeholder="+28%"></label>
               <label>Пауза в начале, мс <input name="intro_ms" type="number" min="0" required></label>
               <label>Пауза в конце, мс <input name="outro_ms" type="number" min="0" required></label>
               <label>Между фразами, мс <input name="sentence_ms" type="number" min="0" required></label>
@@ -131,17 +134,29 @@
             </div>
           </section>
         </div>
-        <div class="settings-actions"><button class="primary">Сохранить настройки</button></div>
+        <p class="subtle">Паузы задаются в миллисекундах. 1000 мс — одна секунда. Для обычной скорости укажите +0%.</p><div class="settings-actions"><button class="primary">Сохранить настройки</button></div>
       </form>
     </section>
   </main>
 
-  <dialog id="revise-dialog">
+  <dialog id="guide" aria-labelledby="guide-title" aria-describedby="guide-copy">
+    <div class="guide-art" aria-hidden="true"></div>
+    <button type="button" class="icon-only" data-close aria-label="Закрыть подсказки">×</button>
+    <div class="guide-body">
+      <div class="section-header"><span id="guide-step"></span><div id="guide-progress" aria-hidden="true"><i></i><i></i><i></i></div></div>
+      <div aria-live="polite" aria-atomic="true">
+        <h2 id="guide-title" tabindex="-1"></h2>
+        <p id="guide-copy"></p>
+      </div>
+      <div class="guide-actions"><button type="button" class="link" id="guide-prev"></button><button type="button" class="primary" id="guide-next"></button></div>
+    </div>
+  </dialog>
+  <dialog id="revise-dialog" aria-labelledby="revise-title">
     <form id="revise-form" class="stack">
       <header class="section-header"><h2 id="revise-title"></h2><button class="icon-button" type="button" data-close aria-label="Закрыть">×</button></header>
       <label id="scene-field" hidden>Сцена <select name="scene"></select></label>
       <label><span id="revise-label"></span><textarea name="text" rows="7" required></textarea></label>
-      <p id="revise-error" class="error" role="alert"></p><div class="form-actions end"><button type="button" data-close>Отмена</button><button class="primary">Сохранить</button></div>
+      <p class="subtle" id="revise-hint"></p><p id="revise-error" class="error" role="alert"></p><div class="form-actions end"><button type="button" data-close>Отмена</button><button class="primary">Сохранить</button></div>
     </form>
   </dialog>
   <div id="notice" role="status" aria-live="polite" hidden></div>
