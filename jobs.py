@@ -149,7 +149,7 @@ class Job:
             if stage == "render":
                 from tools.narrated import number_list, subscription_outro
                 code.extend([source(number_list), source(subscription_outro)])
-                files.append(ROOT / "tools/soundtrack.py")
+                files.extend([ROOT / "tools/soundtrack.py", ROOT / "tools/motion.py"])
                 identity.extend([self.brief.get("title_overrides"), CFG["render"].get("music_below_voice_db")])
         if uses_model:
             cfg = {**CFG["foundry"], **CFG["foundry"]["roles"].get(stage, {})}

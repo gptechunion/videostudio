@@ -110,16 +110,14 @@ let items=[], mode='script', sampleIndex=0;
 const forms=$("#create-form").elements;
 const when = seconds => Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 const samples=[
-  ['Почему мы тратим<br>больше?', 'pink', 'M15 42h70v16H15zM21 58v29h58V58M49 42v45M49 41C6 38 22 4 39 21Q47 30 49 41C92 38 76 4 60 21Q51 31 49 41Z'],
-  ['Что в корзине?', 'lime', 'M11 17h13l12 48h42l10-34H30M45 80a5 5 0 1 1-10 0 5 5 0 1 1 10 0M78 80a5 5 0 1 1-10 0 5 5 0 1 1 10 0'],
-  ['Рост выручки','orange','M15 85V57h15v28zM43 85V45h15v40zM71 85V30h15v55z M15 41l24-18 13 4 25-17m-16 0h16v14']
+  ['burger','Бургер на цветных слоях'],
+  ['bill','Чек с ценами и итогом'],
+  ['breakfast','Кофе и круассан'],
+  ['comparison','План и покупка на общей шкале']
 ];
 function poster(index) {
-  const [title,color,drawing]=samples[index];
-  const card=el('div',{className:'poster '+color});
-  // Sample artwork is local and independent of the user's script.
-  card.innerHTML='<strong>'+title+'</strong><div><svg viewBox="0 0 100 100"><path d="'+drawing+'"/></svg></div>';
-  return card;
+  const [file,alt]=samples[index];
+  return el('img',{className:'poster',src:'/samples/'+file+'.jpg',alt});
 }
 function sample(index) {
   sampleIndex=(index+samples.length)%samples.length;

@@ -16,6 +16,9 @@ type Scene = {
   ratios: number[];
   icon: string;
   photo: number;
+  motion?: {kind:string;items:string[];cues:number[];pictures:string[];entry:number;phase:number};
+  bill?: {labels:string[];values:string[];pictures:string[]};
+  oldPrice?: string;
   collage?: number[];
   variant?: number;
   thumbnails?: boolean;
@@ -678,11 +681,11 @@ export const Editorial: React.FC<{ plan: EditorialPlan }> = ({ plan }) => {
   const t = (f - active.startFrame) / plan.fps;
   const duration = (active.endFrame - active.startFrame) / plan.fps;
   const boundary = plan.scenes.find((s) =>
-    (!plan.narrated || s.subscribe) && s.startFrame > 0 && Math.abs(s.startFrame - f) < plan.fps * 0.32);
+    (!plan.narrated || s.subscribe || s.transition) && s.startFrame > 0 && Math.abs(s.startFrame - f) < plan.fps * 0.32);
   // Reuse the coffee film's exact outro and iris. Fit the click inside short spoken calls.
   const shot = !plan.narrated ? scene(active, t, i)
     : active.subscribe ? outro(active, Math.max(t, 2.7 * t / duration))
-    : narratedScene(active, i === 0 ? 1 : t + .06);
+    : narratedScene(active, t, i === 0);
   return (
     <AbsoluteFill
       style={{ background: white, fontFamily: 'Inter', color: ink, fontWeight: 900, overflow: 'hidden' }}

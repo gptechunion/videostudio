@@ -374,6 +374,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self, path):
         static = {"/": "index.html", "/app.js": "app.js", "/styles.css": "styles.css"}
+        if match := re.fullmatch(r"/samples/(burger|bill|breakfast|comparison)\.jpg", path):
+            return self.file(WEB / "samples" / (match[1] + ".jpg"))
         if path == "/music.wav":
             body = music_sample()
             self.headers_for(200, "audio/wav", len(body))

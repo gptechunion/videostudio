@@ -71,13 +71,14 @@ function ObjectArt({s,t}:{s:Shot;t:number}) {
   const a=ease(t/.36);
   const size = r*(question?1.06:1.18);
   const photo=!!s.photo;
+  const item=s.motion?.items[0];
   return <div style={{...region(y,r*2,r*2),boxSizing:'border-box',borderRadius:'50%',
     background:question?paper:s.accent,border:stroke?stroke+'px solid '+ink:undefined,
     overflow:'hidden',transform:'scale('+(.88+.12*a)+')',opacity:a}}>
     <div style={{...center,transform:'scale('+(.84+.16*ease((t-.04)/.37))+')'}}>
       {photo ? <Img src={staticFile('photo-'+s.photo+'.png')}
           style={{objectFit:'contain',width:r*1.34,height:r*1.34,borderRadius:28}}/> :
-        <Icon name={s.icon} color={ink} size={size} weight={3.5}/>}
+        item ? <Product name={item} size={r*1.5}/> : <Icon name={s.icon} color={ink} size={size} weight={3.5}/>}
     </div>
   </div>;
 }
@@ -104,21 +105,159 @@ function Diagram({s,t}:{s:Shot;t:number}) {
   </div>;
 }
 
-export function narratedScene(s:Shot,t:number) {
-  const question=s.layout==='question', stat=s.layout==='stat';
-  const chart=['bars','receipt','steps'].includes(s.layout);
-  const a=ease(t/.28);
-  const background=question?s.accent:paper;
-  return <AbsoluteFill style={{background,color:textOn(background),fontFamily:'Inter, sans-serif'}}>
-    <div style={{...region(s.detail?418:474,896,344),opacity:a,transform:'scale('+(.94+.06*a)+')'}}>
-      {copy(s.title,896,344,146,900,question?paper:'#b6ef43')}
-    </div>
-    {s.detail && <div style={{...region(702,852,184),opacity:ease((t-.04)/.26)}}>
-      {copy(s.detail,852,184,62,500)}
+function Ribbon({t,top,phase}:{t:number;top:number;phase:number}){
+  return ['#ff8a00','#ff368b','#b6ef43'].map((background,i)=>
+    <div key={i} style={{position:'absolute',top:top+i*134,left:-175,width:1450,height:1320,
+      background,borderRadius:155,transformOrigin:'50% 12%',
+      transform:'translateY('+((1-ease((t-i*.045)/.52))*820)+'px) rotate('+((phase===2?1:-1)*(9-1.7*i)+Math.sin(t*1.9+i))+ 'deg)'}}/>);
+}
+
+function Stroke({t,color,ring=false}:{t:number;color:string;ring?:boolean}){
+  return <svg viewBox="0 0 600 190" style={{position:'absolute',width:'100%',height:'100%',overflow:'visible',inset:0}} preserveAspectRatio="none">
+    <path d={ring?'M480 12C130 -28 -54 52 10 133C83 227 612 193 600 87C597 47 542 24 450 16':
+      'M8 100 Q276 37 592 87'} pathLength={1} strokeDasharray={1} strokeDashoffset={1-ease(t/.65)}
+      fill="none" stroke={color} strokeWidth={ring?13:18} strokeLinecap="round" vectorEffect="non-scaling-stroke"/>
+  </svg>;
+}
+
+function Product({name,size}:{name:string;size:number}){
+  return <Img src={staticFile('photo-'+name+'.png')} style={{width:size,height:size,objectFit:'contain'}}/>;
+}
+
+function StillLife({s,t,y,size}:{s:Shot;t:number;y:number;size:number}){
+  const {items=[],entry=0,kind}=s.motion||{};
+  const join=entry>0 ? ease((t-entry)/.47) : 1;
+  const count=items.length;
+  const z=kind==='poster'?1.08:1;
+  return <div style={{...region(y,1000,size),transform:'scale('+z+')'}}>
+    <div style={{position:'absolute',bottom:'-1%',width:size*.87,height:size*.08,
+      borderRadius:'100%',background:'radial-gradient(ellipse,#2b160447,transparent 68%)'}}/>
+    {s.photo ? <Img src={staticFile('photo-'+s.photo+'.png')} style={{width:'94%',height:'100%',objectFit:'contain',
+      borderRadius:46,transform:'translateY('+((1-ease(t/.5))*110)+'px)'}}/> :
+    count ? items.map((name,i)=>{
+      const main=i===0;
+      const fraction=main ? 1-join*(count===3 ? .32 : count===2 ? .25 : 0) : count===2 ? .67 : .58;
+      const d=size*fraction;
+      const x=(count===2?(main?-.19:.235):main?0:i===1?-.33:.33)*size;
+      const a=main?1:ease((t-entry-(i-1)*.09)/.45);
+      const lift=count===3 && !main ? .17 : count===2 && !main ? .04 : 0;
+      return <div key={name} style={{position:'absolute',left:500-d/2+x*a*join,bottom:size*lift,
+        width:d,height:d,zIndex:main?2:1,opacity:a,transformOrigin:'50% 95%',
+        transform:'translateY('+((1-a)*124+Math.sin(t*2+i)*4)+'px) rotate('+((main?0:i===1?-8:7)*a)+'deg)'}}>
+        <Product name={name} size={d}/>
+      </div>;
+    }) : <div style={{...center,background:paper,border:'12px solid '+ink,width:size*.76,height:size*.76,
+      borderRadius:kind==='poster'?'50%':'21%',transform:'rotate('+(-6+Math.sin(t*2)*2)+'deg) scale('+(.8+.2*ease(t/.4))+')'}}>
+      <Icon name={s.icon} size={size*.5} color={ink} weight={3.5}/>
     </div>}
-    {stat ? <div style={{...region(1152,892,456),borderRadius:72,background:s.accent,color:textOn(s.accent),
-        opacity:a,transform:'scale('+(.81+.19*ease(t/.38))+')'}}>
-        {copy(s.numbers[0],804,358,260)}
-      </div> : chart ? <Diagram s={s} t={t}/> : <ObjectArt s={s} t={t}/>}
+  </div>;
+}
+
+function Bill({s,t}:{s:Shot;t:number}){
+  const total=!!s.bill;
+  const {values,labels,pictures}=s.bill||{values:s.numbers,labels:s.labels,pictures:s.motion!.pictures};
+  const cues=s.motion!.cues;
+  const starts=values.map((_,i)=>i===0 ? 0 : Math.max(.22,cues[i]-.44));
+  const current=starts.filter(start=>start<=t).length-1;
+  const sum=total?ease((t-cues[0]+.17)/.3):0;
+  // Unroll the paper first. Never let an entering row paint over the barcode.
+  const height=235+starts.reduce((n,start,i)=>n+192*(total || i===0 ? 1 : ease((t-start+.21)/.2)),0)
+    +(total?160*ease((t-cues[0]+.4)/.22):0);
+  const teeth=Array.from({length:35},(_,i)=>i*25+','+(i%2?13:0)).join(' ');
+  return <div style={{position:'absolute',left:115,top:625,width:850,height:1000,
+    transform:'rotate('+(-2.3+(total?sum*2.3:0))+'deg)'}}>
+    <div style={{position:'relative',height}}>
+      <div style={{position:'absolute',inset:'13px 0 0',background:paper,boxShadow:'0 16px 28px #71340026'}}/>
+      <svg width={850} height={16} style={{position:'absolute',top:0,left:0}}>
+        <polygon points={teeth+' 850,16 0,16'} fill={paper}/>
+      </svg>
+      <div style={{position:'absolute',left:50,top:55,width:750,borderBottom:'5px dotted #bdbdbd'}}/>
+
+      {values.map((value,i)=>{
+        const active=!total && current===i, bg=active?[colors[1],colors[2],colors[0]][i]:paper;
+        if(!total && t<starts[i]) return null;
+        return <div key={i} style={{...center,position:'absolute',top:84+i*192,left:30,width:790,height:175,
+          borderRadius:29,background:bg,color:textOn(bg)}}>
+          {pictures[i] && <Product name={pictures[i]} size={150}/>}
+          <div style={{...center,justifyContent:'flex-start',paddingLeft:12,width:pictures[i]?360:510}}>
+            {copy(labels[i],pictures[i]?345:480,142,55,700)}
+          </div>
+          <div style={{...center,width:250,opacity:total?1:ease((t-cues[i]+.12)/.24)}}>{copy(value,238,142,72)}</div>
+        </div>;
+      })}
+      {total && <div style={{...center,position:'absolute',left:30,top:89+values.length*192,width:790,height:148,
+        justifyContent:'space-between',background:colors[1],padding:'0 38px',opacity:sum}}>
+        {copy('ИТОГО',260,112,63)}{copy(s.numbers[0],440,115,94)}
+      </div>}
+      <div style={{position:'absolute',bottom:43,left:146,width:558,height:65,background:
+        'repeating-linear-gradient(90deg,#101010 0 7px,white 7px 12px,#101010 12px 15px,white 15px 20px,#101010 20px 33px,white 33px 39px)'}}/>
+    </div>
+  </div>;
+}
+function Bars({s,t}:{s:Shot;t:number}){
+  const withArt=!!(s.motion?.items.length || s.photo);
+  return <>
+    {withArt && <StillLife s={s} t={t} y={s.numbers.length===3?847:881} size={s.numbers.length===3?414:500}/>}
+    <div style={{...region(withArt?1400:1140,874,750),flexDirection:'column',gap:40}}>
+      {s.numbers.map((value,i)=>{
+        const a=ease((t-s.motion!.cues[i]+.16)/.47);
+        return <div key={i} style={{width:'100%'}}>
+          <div style={{...center,justifyContent:'space-between',height:100}}>
+            {copy(s.labels[i],540,99,57,600)}
+            <div style={{opacity:a}}>{copy(value,305,99,81)}</div>
+          </div>
+          <div style={{height:53,background:'#eee',borderRadius:14,marginTop:7}}>
+            <div style={{background:[colors[1],colors[0],colors[2]][i],width:100*s.ratios[i]*a+'%',height:'100%',borderRadius:14}}/>
+          </div>
+        </div>;
+      })}
+    </div>
+  </>;
+}
+
+export function narratedScene(s:Shot,time:number,opening=false) {
+  const kind=s.motion?.kind||s.layout;
+  const question=kind==='question', stat=kind==='stat';
+  const receipt=kind==='receipt'||kind==='total';
+  const t=opening?time:time+.06;
+  const phase=s.motion?.phase||0;
+  const art=!!(s.motion?.items.length || s.photo);
+  const background=question?s.accent:receipt?colors[2]:kind==='poster'?colors[1]:paper;
+  const a=opening?1:ease(t/.28);
+  const detail=!receipt && kind!=='bars' && !s.oldPrice && s.detail;
+  const mark=(!detail && !s.title.includes('*') && !receipt && !question && !s.oldPrice);
+  const lift=opening?1:t;
+  const reveal=s.motion?.cues[0]||0;
+  return <AbsoluteFill style={{background,color:textOn(background),fontFamily:'Inter, sans-serif'}}>
+    {question && [740,1050,1360,1670].map(d=><div key={d} style={{...region(1180,d,d),border:'3px solid #ffffff40',borderRadius:'50%'}}/>)}
+    {(kind==='hero'||(stat&&art)) && <Ribbon t={lift} top={stat?1395:1160} phase={phase}/>}
+    <div style={{...region(418,896,344),opacity:a,transform:'scale('+(.94+.06*a)+')'}}>
+      <div style={{position:'relative'}}>
+        {copy(s.title,896,344,146,900,question?paper:'#b6ef43')}
+        {mark && <div style={{position:'absolute',width:'84%',height:62,top:'100%',left:'8%'}}>
+          <Stroke t={t} color={phase===1?colors[2]:colors[0]}/>
+        </div>}
+      </div>
+    </div>
+    {detail && <div style={{...region(702,852,184),opacity:ease((t-.04)/.26)}}>
+      {copy(detail,852,184,62,500)}
+    </div>}
+    {receipt ? <Bill s={s} t={t}/> : kind==='bars' && s.motion ? <Bars s={s} t={t}/> :
+      question ? <ObjectArt s={s} t={lift}/> : kind==='steps'||kind==='bars' ? <Diagram s={s} t={t}/> :
+      stat ? <>
+        {s.oldPrice && <div style={{...region(700,470,140),color:'#676767'}}>
+          {copy(s.oldPrice,465,130,109)}
+          <div style={{position:'absolute',width:'78%',height:40,transform:'rotate(-8deg)'}}><Stroke color={colors[0]} t={t-.2}/></div>
+        </div>}
+        <div style={{...region(art?945:1160,818,art?262:365),background:s.accent,color:textOn(s.accent),
+          borderRadius:61,opacity:s.oldPrice?ease((t-reveal+.48)/.32):1,transform:'rotate(-3deg) scale('+(1+.06*Math.sin(Math.PI*clamp((t-reveal+.1)/.38)))+')'}}>
+          {copy(s.numbers[0],746,art?232:320,art?204:260)}
+        </div>
+        {art && <StillLife s={s} t={t} y={1420} size={604}/>}
+        {!art && <div style={region(1160,930,490)}><Stroke color={ink} ring t={t-reveal}/></div>}
+      </> :
+      <>{kind==='focus' && <div style={region(1240,932,835)}><Stroke color={colors[0]} ring t={t-.3}/></div>}
+        <StillLife s={s} t={t} y={detail?1235:1175} size={detail?790:880}/>
+      </>}
   </AbsoluteFill>;
 }

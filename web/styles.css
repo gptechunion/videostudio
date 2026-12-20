@@ -165,10 +165,6 @@ small{font-size:12px}
 .demo-title svg{color:#7047e6}
 .sample{display:grid;place-items:center;flex:1;width:100%;padding:22px 0}
 .poster{width:min(238px,80%);aspect-ratio:9/16;border-radius:16px;box-shadow:0 15px 35px #32205e24,0 3px 8px #1c164b18;position:relative;container-type:inline-size;color:#0b0b0d;animation:appear .28s ease-out}
-.pink{background:#ff368b}.poster.pink strong{color:#fff}.lime{background:#b6ef43}.orange{background:#ff942b}
-.poster strong{position:absolute;top:12%;width:90%;left:5%;height:27%;display:grid;place-items:center;font-size:12cqw;font-weight:900;letter-spacing:-.058em;text-align:center;line-height:1.02}
-.poster>div{position:absolute;left:20%;width:60%;aspect-ratio:1;top:45%;border-radius:50%;border:2.4cqw solid #0b0b0d;background:white;display:grid;place-items:center}
-.poster svg{width:65%;fill:none;stroke:currentColor;stroke-width:5;stroke-linejoin:round;stroke-linecap:round}
 @keyframes appear{from{opacity:.2;transform:scale(.97)}}
 .demo-controls{gap:18px}
 .demo-controls .icon-only{background:#fff9;border:1px solid #dfdcf6;border-radius:50%;padding:0;width:31px;height:31px}

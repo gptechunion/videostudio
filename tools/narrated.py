@@ -7,7 +7,8 @@ from difflib import SequenceMatcher
 from jsonschema import ValidationError
 from tools.headings import stems
 
-from studio import read, save
+from studio import ROOT, read, save
+from tools.motion import direct_motion
 from tools.audio_analysis import captions, plain
 from tools.editorial import Editorial, NUMBER, beats, chart, verify
 from tools.render import render
@@ -302,7 +303,10 @@ class Narrated(Editorial):
             row["accent"] = ["#ff368b", "#b6ef43", "#ff8a00"][(i + self.brief.get("take", 0)) % 3]
         number_list(plan["scenes"])
         plan["voiceSeconds"] = plan["audioSeconds"]
-        subscription_outro(plan, read(self.file("voice", "audio_analysis.json"))["words"])
+        words = read(self.file("voice", "audio_analysis.json"))["words"]
+        subscription_outro(plan, words)
+        for product in direct_motion(plan, words):
+            shutil.copyfile(ROOT / "renderer" / "src" / f"{product}.png", dest / f"photo-{product}.png")
         last = plan["scenes"][-1]
         if last.get("subscribe"):
             title = self.brief.get("title_overrides", {}).get(last["id"])

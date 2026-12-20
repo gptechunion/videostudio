@@ -130,6 +130,12 @@ def contact_sheet(plan, dest, cancelled):
         frames = [start + round(.85*fps), start + int(.68*(end-start)), end - max(1,round(.5*fps))]
         if end - start < 2 * fps:
             frames = [start + int((end - start) * p) for p in (.3, .55, .75)]
+        motion = scene.get("motion", {})
+        # Check data after the final spoken amount, outside the wipe into the next shot.
+        if motion.get("cues") and motion["kind"] in ("receipt", "total", "bars", "stat"):
+            settled = start + round((motion["cues"][-1] + .32) * fps)
+            frames[1] = max(frames[1], min(settled, end - round(.24 * fps)))
+            frames[2] = max(frames[1], frames[2])
         for j, frame in enumerate(frames):
             cancelled()
             cmd = [ffmpeg, "-v", "error", "-ss", str(max(0, (frame-.2)/fps)), "-i", str(dest/"video.mp4"),
@@ -143,8 +149,13 @@ def contact_sheet(plan, dest, cancelled):
                         entry["heading"] = check_title_zone(
                             image, white=pink and scene["layout"] == "question",
                             outro=scene.get("subscribe", False))
-                        if pink and scene["layout"] in ("question", "stat"):
-                            bounds = (92, 245, 988, 800) if scene["layout"] == "question" else (138, 975, 942, 1330)
+                        if pink and scene["layout"] in ("question", "stat") and scene.get("motion", {}).get("kind") != "total":
+                            if scene["layout"] == "question":
+                                bounds = (92, 245, 988, 800)
+                            elif motion.get("items") or scene.get("photo"):
+                                bounds = (205, 865, 875, 1025)
+                            else:
+                                bounds = (205, 1050, 875, 1270)
                             histogram = image.crop(bounds).convert("L").histogram()
                             if sum(histogram[:65]) > 24 or sum(histogram[225:]) < 50:
                                 raise ValueError("На розовом фоне нужен белый текст")
