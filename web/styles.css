@@ -189,7 +189,28 @@ small{font-size:12px}
 .project-card strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:5px;font-weight:600}
 .duration,.thumb>.badge{position:absolute;right:10px;bottom:10px;font-size:11px;padding:4px 7px;background:#161421b8;color:white;border-radius:6px;font-weight:600}
 .thumb>.badge{left:10px;right:auto}
-#search{margin-bottom:20px;max-width:420px}
+#search{max-width:340px;background:#fff}
+.library-tools{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+#filters{display:flex;gap:5px;flex-wrap:wrap}
+#filters button{background:transparent;border:none;padding:10px 13px;color:#55596d}
+#filters span{font-size:12px;font-variant-numeric:tabular-nums;opacity:.8}
+#filters button[aria-pressed=true],#filters button:hover{color:#5132ca;background:#ebe6ff}
+#library-summary{margin:16px 0 22px}
+.library-card{display:flex;flex-direction:column;min-width:0;border-radius:16px;border:1px solid var(--line);background:white;overflow:hidden}
+.library-card .thumb{border-radius:0;border:0;aspect-ratio:1.23}
+.library-card .project-card{margin-bottom:16px;display:flex;flex-direction:column;flex:1}
+.library-card .project-card .subtle{margin-top:auto}
+.library-card .project-card strong,.library-card .subtle{margin-inline:15px;white-space:normal;overflow-wrap:anywhere;line-height:1.4}
+.library-card>.link{margin-top:auto;justify-content:flex-start;padding:13px 15px;border-top:1px solid var(--line)}
+.library-card>.link:hover{background:#f6f5ff}
+.thumb>.badge.failed{background:#a11d3d}
+.thumb>.badge.awaiting_approval{background:#744b00}
+@media(max-width:620px){
+  #filters{display:grid;grid-template-columns:repeat(2,1fr);width:100%}
+  #filters button{font-size:13px;padding:10px 5px}
+  #search{max-width:none}
+  .library-card>.link{font-size:12px;padding:11px 9px;gap:5px}
+}
 .stack,.editor,.role-list,label{display:grid;gap:14px;align-content:start}
 label{gap:7px;font-weight:500}
 input:not([type=checkbox]),textarea,select{width:100%;background:var(--field);padding:12px;border-radius:11px;border:1px solid var(--line)}
@@ -283,7 +304,9 @@ progress{width:85%;accent-color:var(--accent)}
 .form-actions>div{display:flex;flex-wrap:wrap;gap:6px}
 #settings-form>.subtle{margin-top:12px}
 #settings-form details p{margin-bottom:14px}
-@media(max-width:1050px){
+@media(min-width:791px){nav a,#connection{white-space:nowrap}}
+@media(min-width:791px) and (max-width:1150px){.nav-inner{gap:9px}nav a{padding:0 10px}}
+@media(max-width:1100px){
   #guide-open span{display:none}
   #guide-open{padding:9px;margin-right:4px}
   .nav-inner{gap:10px}

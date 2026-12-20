@@ -58,12 +58,21 @@
           <div class="demo-controls"><button type="button" class="icon-only" aria-label="Предыдущий кадр" id="back" data-icon="back"></button><div id="dots"></div><button type="button" aria-label="Следующий кадр" class="icon-only" id="forward" data-icon="chevron"></button></div>
         </section>
       </div>
-      <div class="section-header recent-header"><h2>Последние видео</h2><a href="#projects" class="link">Все видео <span data-icon="arrow"></span></a></div>
+      <div class="section-header recent-header"><h2>Недавние проекты</h2><a href="#projects" class="link">Все видео <span data-icon="arrow"></span></a></div>
       <div class="gallery" id="recent"></div>
     </section>
     <section id="projects" class="view" hidden>
       <header class="page-header"><h1>Мои видео</h1><a class="primary" data-icon="plus" href="#studio">Создать видео</a></header>
-      <input type="search" placeholder="Поиск по названию" id="search" aria-label="Поиск по названию">
+      <div class="library-tools">
+        <div id="filters" role="group" aria-label="Какие видео показать">
+          <button data-library="current" aria-pressed="true">Проекты</button>
+          <button data-library="progress" aria-pressed="false">В работе</button>
+          <button data-library="complete" aria-pressed="false">Готовые</button>
+          <button data-library="archive" aria-pressed="false">Архив</button>
+        </div>
+        <input type="search" placeholder="Поиск по названию" id="search" aria-label="Поиск по названию">
+      </div>
+      <p id="library-summary" class="subtle" role="status"></p>
       <div id="project-list" class="gallery"></div>
     </section>
     <section id="video" class="view" hidden><a class="link" href="#projects" data-icon="back">Мои видео</a><div id="project-content"></div></section>

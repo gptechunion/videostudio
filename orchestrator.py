@@ -14,6 +14,7 @@ from jsonschema.exceptions import ValidationError
 from jobs import STAGES, Job, dependencies, invalidate, lock
 from studio import CFG, ENV, PROJECTS, ROOT, STYLE, TOKENS, read, save
 from tools.validation import parse_ssml, wav_info
+from tools.library import collect
 from tools.script_text import check_copy, script_body
 
 
@@ -140,7 +141,7 @@ def execute(args):
     root = PROJECTS / args.id
     if not (root / "state.json").is_file():
         raise ValueError("Проект не найден")
-    if args.cmd not in ("status", "export", "cancel") and read(root / "state.json")["brief"].get("profile") != "studio":
+    if args.cmd not in ("status", "export", "cancel", "collect") and read(root / "state.json")["brief"].get("profile") != "studio":
         raise ValueError("Архивный проект. Создайте новую версию по его тексту или озвучке.")
     return project_command(args, root)
 
@@ -152,6 +153,8 @@ def project_command(args, root):
         (root / "cancel").touch()
         return {"id": args.id, "cancel_requested": True}
     with lock(root):
+        if args.cmd == "collect":
+            return {"video": str(collect(root, status(root), ROOT / "Студия", args.name))}
         job = Job(root)
         state = job.state
         if args.cmd == "run":
@@ -249,6 +252,11 @@ def project_command(args, root):
             job.run("edit")
         elif args.cmd == "export":
             return export(root)
+        if state["status"] == "complete" and root.parent == ROOT / "projects":
+            try:
+                collect(root, status(root), ROOT / "Студия")
+            except (OSError, Timeout, ValueError, KeyError) as exc:
+                print(f"Ролик готов, но копию не удалось сохранить в папке студии. {exc}", file=sys.stderr)
     return status(root)
 
 
@@ -270,9 +278,11 @@ def parser():
     new.add_argument("--fps", type=int)
     new.add_argument("--draft", action="store_true")
     new.add_argument("--review", nargs="+", choices=STAGES, default=[])
-    for cmd in ("status", "variant", "run", "rerun", "cancel", "approve", "set-script", "scene", "title", "direct", "export"):
+    for cmd in ("status", "collect", "variant", "run", "rerun", "cancel", "approve", "set-script", "scene", "title", "direct", "export"):
         s = sub.add_parser(cmd)
         s.add_argument("id")
+        if cmd == "collect":
+            s.add_argument("--name", help="название первой копии в папке студии")
         if cmd == "variant":
             s.add_argument("--restore", type=int)
         if cmd == "run":

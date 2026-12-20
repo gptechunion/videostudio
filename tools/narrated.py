@@ -124,13 +124,16 @@ def validate_titles(result, rows):
     return verify(result, rows, "board", 0)
 
 
-def fit_layouts(result, quantities):
+def fit_layouts(result, quantities, photo_count=0):
     """A qualitative comparison has no bar lengths. Keep the verified title and explanatory text."""
     if not isinstance(result, dict) or not isinstance(result.get("scenes"), list):
         return result
     for item in result["scenes"]:
         if not isinstance(item, dict) or not isinstance(item.get("id"), str):
             continue
+        # References outside the attachment list cannot be rendered. Keep the scene's icon.
+        if type(item.get("photo")) is int and item["photo"] > photo_count:
+            item["photo"] = 0
         nums = quantities.get(item["id"])
         layout = item.get("layout")
         if nums is None or layout not in ("bars", "receipt", "stat"):
@@ -143,12 +146,31 @@ def fit_layouts(result, quantities):
     return result
 
 
+def number_list(scenes):
+    """Show progress only for a complete, explicitly enumerated list in the narration."""
+    ordinals = "первое второе третье четвертое пятое шестое седьмое восьмое девятое десятое".split()
+    numbered = []
+    for row in scenes:
+        prefix, sep, _ = row["source"].partition(":")
+        word = prefix.strip().casefold().replace("ё", "е")
+        if sep and word.endswith("ое") and word not in ordinals and numbered:
+            return
+        if sep and word in ordinals:
+            if ordinals.index(word) != len(numbered) or row["numbers"]:
+                return
+            numbered.append(row)
+    if len(numbered) >= 3:
+        for i, row in enumerate(numbered, 1):
+            row["detail"] = f"{i} из {len(numbered)}"
+
+
 def subscription_outro(plan, words):
     """Use a spoken call when available. Otherwise preserve the conclusion and add a music-only tail."""
     last = plan["scenes"][-1]
     source = last["source"]
     cue = re.search(
-        r"(?:^|[.!?…]\s+)(?:(?:и|а ещё|так что|поэтому|пожалуйста|тогда|обязательно)[, ]+\s*)*"
+        r"(?:^|[.!?…]\s+)(?:(?:если )?(?:за)?хотите (?:узнать|увидеть|получать) [^.!?…\d]{1,64}?[—–,]\s*)?"
+        r"(?:(?:и|а ещё|так что|поэтому|пожалуйста|тогда|обязательно)[, ]+\s*)*"
         r"(?:подпишись|подпишитесь|подписывайся|подписывайтесь|"
         r"не забуд(?:ь|ьте)\s+подписаться)\b", source, re.I)
     if last.get("subscribe"):
@@ -225,7 +247,7 @@ class Narrated(Editorial):
         fresh = [s for s in screen_rows(rows) if s["id"] not in art]
         quantities = {r["id"]: r["numbers"] for r in fresh}
         result = self.propose("edit", fresh, dest,
-                              prepare=lambda result: fit_layouts(result, quantities),
+                              prepare=lambda result: fit_layouts(result, quantities, len(self.brief["photos"])),
                               direction=self.brief.get("edit_direction")
                               or self.brief.get("direction"), revision=revision and revision["note"])
         art.update({v["id"]: v for v in result})
@@ -278,6 +300,7 @@ class Narrated(Editorial):
                     and re.search("продаж|выручк", row["source"], re.I)):
                 row["icon"] = "growth"
             row["accent"] = ["#ff368b", "#b6ef43", "#ff8a00"][(i + self.brief.get("take", 0)) % 3]
+        number_list(plan["scenes"])
         plan["voiceSeconds"] = plan["audioSeconds"]
         subscription_outro(plan, read(self.file("voice", "audio_analysis.json"))["words"])
         last = plan["scenes"][-1]

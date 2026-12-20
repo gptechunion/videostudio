@@ -59,6 +59,7 @@ function friendlyError(message) {
   const line = message.split('\n')[0];
   if (/^(Проверьте настройки Azure Foundry для ролей )/.test(line))
     return 'Откройте настройки и проверьте адрес, модель и ключ Azure Foundry.';
+  if (/Проверь номер фото/.test(line)) return 'Не удалось подобрать фото или подписи для сцены. Нажмите «Запустить», чтобы повторить монтаж.';
   if (/endpoint ресурса Azure/.test(line)) return 'Укажите HTTPS-адрес Azure Foundry с окончанием /openai/v1.';
   if (/Промпт не может/.test(line)) return 'Введите инструкцию перед сохранением.';
   if (/^[^а-яё]*$/i.test(line)) return 'Студия не смогла выполнить действие. Проверьте исходные данные и подключение к Azure.';
@@ -186,6 +187,13 @@ function shortTitle(value){
   const head=text.slice(0,61).replace(/\s+\S*$/,'').replace(/[,.:—–-]+$/,'');
   return head+'…';
 }
+let libraryFilter='current';
+const libraryLabels = {
+  current:'Здесь будут ваши новые проекты.',
+  progress:'Сейчас нет незавершённых проектов.',
+  complete:'Здесь появятся готовые видео.',
+  archive:'В архиве пока нет видео.'
+};
 function gallery(node,rows) {
   const cards=rows.map(p=>{
     const card=el('a',{href:'#video/'+p.id,className:'project-card'});
@@ -198,23 +206,56 @@ function gallery(node,rows) {
     } else art.append(icon('studio'));
     if(p.seconds) art.append(el('span',{className:'duration'},when(p.seconds)));
     if(p.status!=='complete') art.append(badge(p.status));
-    card.append(art,el('strong',{title:shortTitle(p.title)},shortTitle(p.title)),
-      caption(new Date(p.updated*1000).toLocaleDateString('ru',{day:'numeric',month:'long'})+' · '+(p.profile==='studio'?'С голосом и музыкой':'Архив')));
-    return card;
+    const date=new Date(p.updated*1000).toLocaleDateString('ru',{day:'numeric',month:'long',year:'numeric'});
+    card.append(art,el('strong',{title:p.title},shortTitle(p.title)),caption(date));
+    if(node.id==='recent') return card;
+    const row=el('article',{className:'library-card'},card);
+    if(p.status==='complete' && p.version) {
+      const file=artifact(p,'video.mp4','Скачать MP4');
+      file.className='link';
+      file.setAttribute('aria-label','Скачать MP4 — '+p.title);
+      file.prepend(icon('download'));
+      row.append(file);
+    } else {
+      const label={failed:'Посмотреть ошибку',awaiting_approval:'Проверить',running:'Следить за сборкой'};
+      row.append(el('a',{className:'link',href:card.href},label[p.status]||'Продолжить'));
+    }
+    return row;
   });
   node.replaceChildren(...cards);
   if(!cards.length) {
-    const empty=el('div',{className:'empty'},caption(items.length?'Видео с таким названием не найдено.':'Здесь появятся ваши проекты и готовые видео.'));
-    if(items.length) empty.append(button('Сбросить поиск',()=>{$('#search').value='';drawLibrary();},'link'));
+    const searching=node.id==='project-list' && $('#search').value.trim();
+    const empty=el('div',{className:'empty'},caption(searching?'В этом разделе ничего не найдено.':libraryLabels[node.id==='recent'?'current':libraryFilter]));
+    if(searching) empty.append(button('Сбросить поиск',()=>{$('#search').value='';drawLibrary();},'link'));
     else if(currentView==='projects') empty.append(el('a',{className:'link',href:'#studio'},'Создать первое видео'));
     else empty.append(button('Как создать видео',openGuide,'link'));
     node.append(empty);
   }
 }
 function drawLibrary(){
-  if(currentView==='studio') gallery($('#recent'),items.slice(0,4));
-  if(currentView==='projects') gallery($('#project-list'),items.filter(p=>p.title.toLowerCase().includes($('#search').value.trim().toLowerCase())));
+  const current=items.filter(p=>p.profile==='studio');
+  if(currentView==='studio') gallery($('#recent'),current.slice(0,4));
+  if(currentView!=='projects') return;
+  const groups={
+    current, progress:current.filter(p=>p.status!=='complete'),
+    complete:current.filter(p=>p.status==='complete'),
+    archive:items.filter(p=>p.profile!=='studio')
+  };
+  document.querySelectorAll('[data-library]').forEach(b=>{
+    b.setAttribute('aria-pressed',String(b.dataset.library===libraryFilter));
+    b.querySelector('span').textContent=groups[b.dataset.library].length;
+  });
+  const query=$('#search').value.trim().toLowerCase();
+  const rows=groups[libraryFilter].filter(p=>p.title.toLowerCase().includes(query));
+  $('#library-summary').textContent=libraryFilter==='archive'?'Видео из прежних версий студии. Их можно посмотреть, скачать или взять за основу нового проекта.':
+    libraryFilter==='progress'?'Здесь собраны проекты в работе, на проверке и с ошибками.':
+    'Готовые ролики также сохраняются на компьютере в папке «Студия → Готовые видео».';
+  gallery($('#project-list'),rows);
 }
+document.querySelectorAll('[data-library]').forEach(b=>{
+  b.append(el('span',{ariaHidden:'true'}));
+  b.onclick=()=>{libraryFilter=b.dataset.library;drawLibrary();};
+});
 $('#search').oninput=drawLibrary;
 async function refreshProjects(){
   const view=currentView;
@@ -254,7 +295,7 @@ function showProject(data){
   const stopped=data.cancel_requested||data.status==='cancelled';
   const ready=data.status==='complete';
   const approved=data.brief.review.filter(s=>data.done[s]&&data.approved[s]!==data.done[s].version);
-  const title=data.brief.title||data.brief.topic||data.script||'Моя озвучка';
+  const title=data.display_title||data.brief.title||data.brief.topic||data.script||'Моя озвучка';
   const h=el('header',{className:'page-header'},el('h1',{className:'project-title'},shortTitle(title)),badge(data.status));
   const main=el('section',{className:'panel stack'});
   const steps={...stageActions};

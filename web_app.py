@@ -16,7 +16,7 @@ import threading
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from xml.etree.ElementTree import ParseError
 
 import yaml
@@ -29,6 +29,7 @@ from pipeline import ROLES, STYLE_DOCS, model_instructions
 from providers.azure_foundry import system_prompt
 from studio import PROJECTS, ROOT, prompt_path, read
 from tools.validation import schema
+from tools.library import filename
 
 WEB = ROOT / "web"
 ENV_FILE = ROOT / ".env"
@@ -224,6 +225,9 @@ def project_data(server, root):
     project["artifacts"] = [key for key, value in files.items() if Path(value).is_file()]
     if (root / "sources.zip").is_file() and project["status"] == "complete":
         project["artifacts"].append("sources.zip")
+    library = root / "library.json"
+    if library.exists():
+        project["display_title"] = read(library)["title"]
     project["stages"] = list(dependencies(project["brief"]["mode"], project["brief"].get("profile")=="editorial"))
     project["script"] = read(Path(files["script.json"]))["text"] if "script.json" in project["artifacts"] else ""
     project["scenes"] = []
@@ -306,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
         self.headers_for(code, "application/json; charset=utf-8", len(body))
         self.wfile.write(body)
 
-    def file(self, path, download=False):
+    def file(self, path, download=False, title=None):
         media = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         if media.startswith("text/") or media in ("application/json", "application/javascript"):
             media += "; charset=utf-8"
@@ -332,6 +336,9 @@ class Handler(BaseHTTPRequestHandler):
                 extras["Content_Range"] = f"bytes {start}-{end}/{size}"
             if download:
                 extras["Content_Disposition"] = f'attachment; filename="{path.name}"'
+                if title:
+                    name = filename(title) + path.suffix
+                    extras["Content_Disposition"] += "; filename*=UTF-8''" + quote(name, safe="")
             remaining = end - start + 1
             self.headers_for(code, media, remaining, **extras)
             stream.seek(start)
@@ -385,7 +392,7 @@ class Handler(BaseHTTPRequestHandler):
                 if re.fullmatch(ID, entry.parent.name):
                     p = project_data(self.server, entry.parent)
                     brief = p["brief"]
-                    title = brief.get("title") or brief.get("topic") or p["script"] or "Моя озвучка"
+                    title = p.get("display_title") or brief.get("title") or brief.get("topic") or p["script"] or "Моя озвучка"
                     title = re.sub(r"^Сценарий\s+«([^»]+)».*", r"\1", title, flags=re.S|re.I)
                     items.append({"id":p["id"], "title":" ".join(title.split())[:82], "status":p["status"],
                         "seconds":p.get("seconds"), "profile":brief.get("profile"), "updated":int(entry.stat().st_mtime),
@@ -411,7 +418,10 @@ class Handler(BaseHTTPRequestHandler):
                 candidate = orchestrator.status(root)["artifacts"].get(file)
             if candidate and Path(candidate).resolve().is_relative_to(root.resolve()):
                 if match[2] == "download" or file in ("video.mp4","cover.jpg","grid.jpg"):
-                    return self.file(Path(candidate), download=match[2] == "download")
+                    library = root / "library.json"
+                    title = (read(library)["title"] if file == "video.mp4" and match[2] == "download"
+                             and library.is_file() else None)
+                    return self.file(Path(candidate), download=match[2] == "download", title=title)
         raise FileNotFoundError("Страница или файл не найдены")
 
     def body(self):

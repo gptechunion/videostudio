@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 import orchestrator as cli
 import web_app
 from studio import ENV, read
-from tools.narrated import spoken_beats, subscription_outro, validate_titles
+from tools.narrated import fit_layouts, number_list, spoken_beats, subscription_outro, validate_titles
 from tools.render import check_title_zone
 from tools.soundtrack import mix_score
 
@@ -54,6 +54,21 @@ class NarratedTest(unittest.TestCase):
                   patch("pipeline.azure_speech.synthesize", side_effect=synthesize)):
             p.start()
             self.addCleanup(p.stop)
+
+    def test_missing_photo_uses_icon_and_keeps_valid_photos(self):
+        for count in (0, 1, 2):
+            scenes = [dict(id=f"s{i}", layout="hero", photo=i, icon="burger", labels=[]) for i in (1, 2)]
+            fit_layouts({"scenes": scenes}, {"s1": [], "s2": []}, count)
+            self.assertEqual([s["photo"] for s in scenes], [i if i <= count else 0 for i in (1, 2)])
+            self.assertTrue(all(s["icon"] == "burger" for s in scenes))
+
+    def test_list_counts_only_complete_sequences(self):
+        rows = [dict(source=text, detail="Текст", numbers=[]) for text in
+                ("Первое: А", "Пояснение", "Второе: Б", "Третье: В")]
+        number_list(rows[:2]+rows[3:])
+        self.assertEqual(rows[0]["detail"], "Текст")
+        number_list(rows)
+        self.assertEqual([row["detail"] for row in rows], ["1 из 3", "Текст", "2 из 3", "3 из 3"])
 
     def test_required_voice(self):
         for flag, value in (("--planner", "local"), ("--soundtrack", "silent")):
@@ -143,7 +158,8 @@ class NarratedTest(unittest.TestCase):
 
     def test_outro_keeps_unrelated_text_and_runs_once(self):
         for source in ("Подпишитесь, чтобы узнать больше.", "Подписывайтесь!",
-                       "Не забудь подписаться.", "И подпишись на канал."):
+                       "Не забудь подписаться.", "И подпишись на канал.",
+                       "Захотите узнать больше таких секретов — подпишитесь на наш канал."):
             plan = dict(scenes=[dict(source=source, id="s12", layout="focus", detail="Лишний текст")])
             subscription_outro(plan, [])
             shot = plan["scenes"][0]
