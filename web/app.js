@@ -76,6 +76,7 @@ async function api(path, data) {
 }
 
 const paths = {
+  trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
   help:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20 M9 9a3 3 0 1 1 4.5 2.6Q12 12.4 12 14 M12 17h.01',
   download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   studio:'M4 5h16v14H4z M10 9l5 3-5 3z',
@@ -153,6 +154,10 @@ function updateConfig(c) {
 }
 async function showView() {
   const [hash,id]=location.hash.slice(1).split('/');
+  if(currentView==='projects') {
+    selection.clear();
+    listStamp=null;
+  }
   currentView=['projects','prompts','settings','video'].includes(hash)?hash:'studio';
   music.pause();
   document.title=({studio:'Создать видео',projects:'Мои видео',settings:'Настройки',prompts:'Инструкции ИИ',video:'Проект'})[currentView]+' · VideoStudio';
@@ -185,8 +190,83 @@ function shortTitle(value){
   const head=text.slice(0,61).replace(/\s+\S*$/,'').replace(/[,.:—–-]+$/,'');
   return head+'…';
 }
-let libraryFilter='current';
+let libraryFilter='current', trashed=[], selectable=[], requestNumber=0;
+const selection=new Set();
+const deleteDialog=$('#delete-dialog');
+
+function syncSelection(){
+  const n=selection.size;
+  $('#select-all').checked=n>0 && n===selectable.length;
+  $('#select-all').indeterminate=n>0 && n<selectable.length;
+  $('#selected-count').textContent=n?'Выбрано '+n+' из '+selectable.length:'';
+  $('#restore-selected').hidden=!n || libraryFilter!=='trash';
+  $('#remove-selected').hidden=!n;
+  $('#remove-selected').textContent=libraryFilter==='trash'?'Удалить навсегда':'В корзину';
+  document.querySelectorAll('.pick').forEach(box=>{box.checked=selection.has(box.value);});
+}
+$('#select-all').onchange=e=>{
+  selection.clear();
+  if(e.target.checked) selectable.forEach(p=>selection.add(p.id));
+  syncSelection();
+};
+$('#remove-selected').onclick=()=>askRemoval(selectable.filter(p=>selection.has(p.id)));
+$('#restore-selected').onclick=()=>task(()=>changeProjects('restore',[...selection]));
+
+async function changeProjects(action,ids){
+  const result=await api('/library',{action,ids,permanent:action==='purge'});
+  deleteDialog.close();
+  selection.clear();
+  listStamp=null;
+  if(currentView==='video' && result.changed.includes(selectedProject)){
+    $('#project-content').replaceChildren();
+    location.hash='projects';
+  }else await refreshProjects();
+  const verb={restore:'Восстановлено',trash:'Перемещено в корзину',purge:'Удалено навсегда'}[action];
+  const missed=result.skipped.length;
+  notice(verb+' — '+result.changed.length+(missed?'. Не удалось обработать — '+missed+'. Проверьте, завершилась ли сборка и закрыты ли файлы.':''),!!missed);
+}
+function askRemoval(rows){
+  if(!rows.length) return;
+  const purge=rows[0].status==='trashed';
+  const ids=rows.map(p=>p.id);
+  $('#delete-heading').textContent=purge?'Удалить навсегда?':'Переместить в корзину?';
+  $('#delete-name').textContent=rows.length===1?'«'+rows[0].title+'»':'Выбрано проектов — '+ids.length;
+  $('#delete-copy').textContent=(purge?'Сценарии, загруженные материалы и все версии проектов будут удалены без возможности восстановления. ':'Проекты можно восстановить из корзины. ')+
+    'Копии MP4 в папках «Готовые видео» и «Архив» останутся на компьютере.';
+  const submit=$('#confirm-delete'), error=$('#delete-error');
+  error.hidden=true;
+  submit.textContent=purge?'Удалить навсегда':'В корзину';
+  submit.onclick=async()=>{
+    submit.disabled=true;
+    try{await changeProjects(purge?'purge':'trash',ids);}
+    catch(err){error.textContent=err.message;error.hidden=false;}
+    finally{submit.disabled=false;}
+  };
+  deleteDialog.showModal();
+}
+function removalButton(p){
+  const label=p.status==='trashed'?'Удалить навсегда':'Удалить';
+  const b=button('',()=>askRemoval([p]),'remove-card');
+  b.title=label;
+  b.setAttribute('aria-label',label+' — '+p.title);
+  b.append(icon('trash'));
+  return b;
+}
+function projectRow(p,card,action){
+  const row=el('article',{className:'library-card'},card);
+  const footer=el('div',{className:'card-actions'},action);
+  if(p.status!=='running'){
+    const box=el('input',{type:'checkbox',className:'pick',value:p.id});
+    box.setAttribute('aria-label','Выбрать — '+p.title);
+    box.onchange=()=>{if(box.checked)selection.add(p.id);else selection.delete(p.id);syncSelection();};
+    row.prepend(box);
+    footer.append(removalButton(p));
+  }
+  row.append(footer);
+  return row;
+}
 const libraryLabels = {
+  trash:'Корзина пуста.',
   current:'Здесь будут ваши новые проекты.',
   progress:'Сейчас нет незавершённых проектов.',
   complete:'Здесь появятся готовые видео.',
@@ -194,6 +274,11 @@ const libraryLabels = {
 };
 function gallery(node,rows) {
   const cards=rows.map(p=>{
+    if(p.status==='trashed'){
+      const info=el('div',{className:'trash-info'},el('strong',{},p.title),
+        caption('Изменён '+new Date(p.updated*1000).toLocaleDateString('ru')));
+      return projectRow(p,info,button('Восстановить',()=>changeProjects('restore',[p.id]),'link'));
+    }
     const card=el('a',{href:'#video/'+p.id,className:'project-card'});
     const art=el('div',{className:'thumb'});
     if(p.cover) {
@@ -207,24 +292,23 @@ function gallery(node,rows) {
     const date=new Date(p.updated*1000).toLocaleDateString('ru',{day:'numeric',month:'long',year:'numeric'});
     card.append(art,el('strong',{title:p.title},shortTitle(p.title)),caption(date));
     if(node.id==='recent') return card;
-    const row=el('article',{className:'library-card'},card);
     if(p.status==='complete' && p.version) {
       const file=artifact(p,'video.mp4','Скачать MP4');
       file.className='link';
       file.setAttribute('aria-label','Скачать MP4 — '+p.title);
       file.prepend(icon('download'));
-      row.append(file);
+      return projectRow(p,card,file);
     } else {
       const label={failed:'Посмотреть ошибку',awaiting_approval:'Проверить',running:'Следить за сборкой'};
-      row.append(el('a',{className:'link',href:card.href},label[p.status]||'Продолжить'));
+      return projectRow(p,card,el('a',{className:'link',href:card.href},label[p.status]||'Продолжить'));
     }
-    return row;
   });
   node.replaceChildren(...cards);
   if(!cards.length) {
     const searching=node.id==='project-list' && $('#search').value.trim();
     const empty=el('div',{className:'empty'},caption(searching?'В этом разделе ничего не найдено.':libraryLabels[node.id==='recent'?'current':libraryFilter]));
     if(searching) empty.append(button('Сбросить поиск',()=>{$('#search').value='';drawLibrary();},'link'));
+    else if(currentView==='projects' && libraryFilter==='trash') empty.append(button('К проектам',()=>{libraryFilter='current';drawLibrary();},'link'));
     else if(currentView==='projects') empty.append(el('a',{className:'link',href:'#studio'},'Создать первое видео'));
     else empty.append(button('Как создать видео',openGuide,'link'));
     node.append(empty);
@@ -237,7 +321,7 @@ function drawLibrary(){
   const groups={
     current, progress:current.filter(p=>p.status!=='complete'),
     complete:current.filter(p=>p.status==='complete'),
-    archive:items.filter(p=>p.profile!=='studio')
+    trash:trashed, archive:items.filter(p=>p.profile!=='studio')
   };
   document.querySelectorAll('[data-library]').forEach(b=>{
     b.setAttribute('aria-pressed',String(b.dataset.library===libraryFilter));
@@ -245,16 +329,21 @@ function drawLibrary(){
   });
   const query=$('#search').value.trim().toLowerCase();
   const rows=groups[libraryFilter].filter(p=>p.title.toLowerCase().includes(query));
-  $('#library-summary').textContent=libraryFilter==='archive'?'Видео из прежних версий студии. Их можно посмотреть, скачать или взять за основу нового проекта.':
-    libraryFilter==='progress'?'Здесь собраны проекты в работе, на проверке и с ошибками.':
+  selectable=rows.filter(p=>p.status!=='running');
+  const available=new Set(selectable.map(p=>p.id));
+  for(const id of selection) if(!available.has(id)) selection.delete(id);
+  $('#batch').hidden=!selectable.length;
+  $('#library-summary').textContent=libraryFilter==='trash'?'Восстановите проект или удалите его навсегда. Сохранённые копии MP4 останутся на компьютере.':libraryFilter==='archive'?'Видео из прежних версий студии. Их можно посмотреть, скачать или взять за основу нового проекта.':
+    libraryFilter==='progress'?'Чтобы удалить проект в процессе сборки, сначала остановите его.':
     'Готовые ролики также сохраняются на компьютере в папке «Студия → Готовые видео».';
   gallery($('#project-list'),rows);
+  syncSelection();
 }
 document.querySelectorAll('[data-library]').forEach(b=>{
   b.append(el('span',{ariaHidden:'true'}));
-  b.onclick=()=>{libraryFilter=b.dataset.library;drawLibrary();};
+  b.onclick=()=>{selection.clear();libraryFilter=b.dataset.library;drawLibrary();};
 });
-$('#search').oninput=drawLibrary;
+$('#search').oninput=()=>{selection.clear();drawLibrary();};
 async function refreshProjects(){
   const view=currentView;
   if(view==='video'){
@@ -271,13 +360,16 @@ async function refreshProjects(){
     if(view===currentView && id===selectedProject) showProject(data);
     return;
   }
-  const list=await api('/projects');
+  const token=++requestNumber;
+  const [list,trash]=await Promise.all([api('/projects'),view==='projects'?api('/trash'):[]]);
+  if(token!==requestNumber || view!==currentView)return;
+  trashed=trash;
   if(list.some(p=>p.brief)){
     const link=el('a',{href:'http://127.0.0.1:8766/',className:'primary'},'Открыть обновлённую студию');
     $('main').replaceChildren(caption('На этом порту работает старая версия VideoStudio.'),link);
     return;
   }
-  const stamp=view+JSON.stringify(list);
+  const stamp=view+JSON.stringify([list,trash]);
   if(listStamp!==stamp){items=list;listStamp=stamp;drawLibrary();}
 }
 function artifact(p,name,label=name,preview=false){
@@ -348,6 +440,7 @@ function showProject(data){
       chooseMode('script');forms.content.value=data.script;count();location.hash='studio';
     }));
   }
+  if(!busy)actions.append(button('Удалить проект',()=>askRemoval([{id:data.id,title,status:data.status}]),'danger'));
   main.append(actions);
   if(data.timeline?.length && !archive){
     main.append(el('h2',{},'Сцены'));

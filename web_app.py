@@ -188,6 +188,68 @@ def project_root(pid):
     return root
 
 
+def trash_entries():
+    entries = []
+    for record in PROJECTS.glob("*/trashed.json"):
+        root = record.parent
+        if not re.fullmatch(ID, root.name) or root.resolve() != PROJECTS.resolve() / root.name:
+            continue
+        try:
+            state = read(record)
+            brief = state["brief"]
+            title = brief.get("title") or brief.get("topic") or "Моя озвучка"
+            if (root / "library.json").is_file():
+                title = read(root / "library.json")["title"]
+            entries.append(dict(id=root.name, title=title, updated=int(record.stat().st_mtime),
+                                status="trashed", profile=brief.get("profile")))
+        except FileNotFoundError:
+            continue
+    return sorted(entries, key=lambda item: item["updated"], reverse=True)
+
+
+def change_library(server, data):
+    action, ids = data.get("action"), data.get("ids")
+    if action not in ("trash", "restore", "purge") or not isinstance(ids, list) or not ids:
+        raise ValueError("Выберите проекты и действие")
+    if any(not isinstance(pid, str) or not re.fullmatch(ID, pid) for pid in ids):
+        raise ValueError("Неверный номер проекта")
+    if action == "purge" and data.get("permanent") is not True:
+        raise ValueError("Подтвердите окончательное удаление")
+    changed, skipped = [], []
+    with FileLock(str(PROJECTS / ".library-actions.lock"), timeout=5):
+        for pid in dict.fromkeys(ids):
+            root = PROJECTS / pid
+            live, trash = root / "state.json", root / "trashed.json"
+            try:
+                if (not root.is_dir() or root.resolve() != PROJECTS.resolve() / pid or
+                        live.is_symlink() or trash.is_symlink()):
+                    raise ValueError
+                with server.process_lock:
+                    worker = server.processes.get(pid)
+                    if worker and worker.poll() is None:
+                        raise ValueError
+                    # State filename is the visibility switch for both CLI and web.
+                    # A worker or a simultaneous CLI operation holds this same lock.
+                    with lock(root):
+                        if action == "trash":
+                            if not live.is_file() or trash.exists() or read(live)["id"] != pid:
+                                raise ValueError
+                            live.rename(trash)
+                        else:
+                            if live.exists() or not trash.is_file() or read(trash)["id"] != pid:
+                                raise ValueError
+                            if action == "restore":
+                                trash.rename(live)
+                    server.processes.pop(pid, None)
+                if action == "purge":
+                    # No live state to start a worker. Close worker.lock before Windows deletes it.
+                    shutil.rmtree(root)
+                changed.append(pid)
+            except (OSError, ValueError, KeyError, Timeout):
+                skipped.append(pid)
+    return dict(changed=changed, skipped=skipped)
+
+
 def start_worker(server, root, *args):
     pid = root.name
     with server.process_lock:
@@ -195,7 +257,7 @@ def start_worker(server, root, *args):
         if existing and existing.poll() is None:
             raise Timeout(str(root))
         with lock(root):
-            pass
+            project_root(pid)
         options = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
                    if os.name == "nt" else {"start_new_session": True})
         with (root / "web-worker.log").open("wb") as log:
@@ -394,18 +456,24 @@ class Handler(BaseHTTPRequestHandler):
         if match := re.fullmatch(r"/api/examples/(battery|combo|energy|coffee)", path):
             example = ROOT / "examples" / (match[1] + ".txt")
             return self.json({"content": example.read_text("utf-8").strip()})
+        if path == "/api/trash":
+            return self.json(trash_entries())
         if path == "/api/projects":
             items = []
-            for entry in sorted(PROJECTS.glob("*/state.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            for entry in PROJECTS.glob("*/state.json"):
                 if re.fullmatch(ID, entry.parent.name):
-                    p = project_data(self.server, entry.parent)
+                    try:
+                        updated = int(entry.stat().st_mtime)
+                        p = project_data(self.server, entry.parent)
+                    except FileNotFoundError:
+                        continue
                     brief = p["brief"]
                     title = p.get("display_title") or brief.get("title") or brief.get("topic") or p["script"] or "Моя озвучка"
                     title = re.sub(r"^Сценарий\s+«([^»]+)».*", r"\1", title, flags=re.S|re.I)
                     items.append({"id":p["id"], "title":" ".join(title.split())[:82], "status":p["status"],
-                        "seconds":p.get("seconds"), "profile":brief.get("profile"), "updated":int(entry.stat().st_mtime),
+                        "seconds":p.get("seconds"), "profile":brief.get("profile"), "updated":updated,
                         "cover":"cover.jpg" in p["artifacts"], "version":p.get("done",{}).get("render",{}).get("version")})
-            return self.json(items)
+            return self.json(sorted(items, key=lambda p: p["updated"], reverse=True))
         if path == "/api/settings":
             with CONFIG_LOCK:
                 return self.json(settings())
@@ -448,6 +516,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self, path):
         data = self.body()
+        if path == "/api/library":
+            return self.json(change_library(self.server, data))
         if path == "/api/projects":
             with CONFIG_LOCK:
                 orchestrator.CFG.update(fresh_config())

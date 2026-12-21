@@ -70,10 +70,17 @@
           <button data-library="progress" aria-pressed="false">В работе</button>
           <button data-library="complete" aria-pressed="false">Готовые</button>
           <button data-library="archive" aria-pressed="false">Архив</button>
+          <button data-library="trash" aria-pressed="false">Корзина</button>
         </div>
         <input type="search" placeholder="Поиск по названию" id="search" aria-label="Поиск по названию">
       </div>
       <p id="library-summary" class="subtle" role="status"></p>
+      <div class="toolbar batch" id="batch" hidden>
+        <label class="review"><input type="checkbox" id="select-all"> Выбрать все</label>
+        <span id="selected-count" class="subtle" role="status"></span>
+        <button id="restore-selected" hidden>Восстановить</button>
+        <button id="remove-selected" class="danger" hidden>Удалить</button>
+      </div>
       <div id="project-list" class="gallery"></div>
     </section>
     <section id="video" class="view" hidden><a class="link" href="#projects" data-icon="back">Мои видео</a><div id="project-content"></div></section>
@@ -163,6 +170,15 @@
         <p id="guide-copy"></p>
       </div>
       <div class="guide-actions"><button type="button" class="link" id="guide-prev"></button><button type="button" class="primary" id="guide-next"></button></div>
+    </div>
+  </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-heading" aria-describedby="delete-copy">
+    <div class="stack">
+      <h2 id="delete-heading"></h2>
+      <p id="delete-name"></p>
+      <p id="delete-copy" class="subtle"></p>
+      <p id="delete-error" class="error" role="alert" hidden></p>
+      <div class="toolbar end"><button data-close autofocus>Отмена</button><button id="confirm-delete"></button></div>
     </div>
   </dialog>
   <dialog id="revise-dialog" aria-labelledby="revise-title">
