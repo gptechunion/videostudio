@@ -353,6 +353,10 @@ class Narrated(Editorial):
         for product in direct_motion(plan, words):
             shutil.copyfile(ROOT / "renderer" / "src" / f"{product}.png", dest / f"photo-{product}.png")
         last = plan["scenes"][-1]
+        if design := self.brief.get("design"):
+            plan["design"] = design
+            if last.get("subscribe") and design.get("cta"):
+                last["title"] = design["cta"]
         if last.get("subscribe"):
             title = self.brief.get("title_overrides", {}).get(last["id"])
             if title:

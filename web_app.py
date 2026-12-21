@@ -30,6 +30,7 @@ from providers.azure_foundry import system_prompt
 from studio import PROJECTS, ROOT, prompt_path, read
 from tools.validation import schema
 from tools.library import filename
+from tools.templates import CATALOG, pages, update_page
 
 WEB = ROOT / "web"
 ENV_FILE = ROOT / ".env"
@@ -319,6 +320,9 @@ def create_project(data):
     if type(fps) is not int:
         raise ValueError("Укажите целую частоту кадров")
     args = ["new", f"--language={language}", f"--fps={fps}"]
+    for field in ("template", "page"):
+        if data.get(field):
+            args.append(f"--{field}=" + strings(data, field))
     if data.get("review"):
         args.extend(["--review", "script"])
     content = strings(data, "content")
@@ -368,7 +372,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(size))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'")
         for key, value in extra.items():
             self.send_header(key.replace("_", "-"), value)
         self.end_headers()
@@ -441,7 +445,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": "Не удалось выполнить операцию"}, 500)
 
     def get(self, path):
-        static = {"/": "index.html", "/app.js": "app.js", "/styles.css": "styles.css"}
+        static = {"/": "index.html", "/app.js": "app.js", "/styles.css": "styles.css", "/templates.js":"templates.js", "/templates.css":"templates.css"}
         if match := re.fullmatch(r"/samples/(burger|bill|breakfast|comparison)\.jpg", path):
             return self.file(WEB / "samples" / (match[1] + ".jpg"))
         if path == "/music.wav":
@@ -456,6 +460,10 @@ class Handler(BaseHTTPRequestHandler):
         if match := re.fullmatch(r"/api/examples/(battery|combo|energy|coffee)", path):
             example = ROOT / "examples" / (match[1] + ".txt")
             return self.json({"content": example.read_text("utf-8").strip()})
+        if path == "/api/designs":
+            return self.json({"templates": CATALOG, "pages": list(pages(PROJECTS).values())})
+        if match := re.fullmatch(r"/templates/([a-z]+-[0-2]\.jpg)", path):
+            return self.file(WEB / "templates" / match[1])
         if path == "/api/trash":
             return self.json(trash_entries())
         if path == "/api/projects":
@@ -471,6 +479,8 @@ class Handler(BaseHTTPRequestHandler):
                     title = p.get("display_title") or brief.get("title") or brief.get("topic") or p["script"] or "Моя озвучка"
                     title = re.sub(r"^Сценарий\s+«([^»]+)».*", r"\1", title, flags=re.S|re.I)
                     items.append({"id":p["id"], "title":" ".join(title.split())[:82], "status":p["status"],
+                        "template":brief.get("design",{}).get("template","namo"),
+                        "page":brief.get("design",{}).get("name",""),
                         "seconds":p.get("seconds"), "profile":brief.get("profile"), "updated":updated,
                         "cover":"cover.jpg" in p["artifacts"], "version":p.get("done",{}).get("render",{}).get("version")})
             return self.json(sorted(items, key=lambda p: p["updated"], reverse=True))
@@ -516,6 +526,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self, path):
         data = self.body()
+        if path == "/api/pages":
+            return self.json(update_page(PROJECTS,data))
         if path == "/api/library":
             return self.json(change_library(self.server, data))
         if path == "/api/projects":
@@ -597,7 +609,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Локальная панель VideoStudio")
     parser.add_argument("--open",action="store_true",help="Открыть панель в браузере")
-    parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--port", type=int, default=8771)
     args = parser.parse_args()
     try:
         server = StudioServer(args.port)

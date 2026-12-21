@@ -35,6 +35,9 @@ def create(args):
         raise ValueError("Выбран пропущенный этап согласования")
     brief = {"mode": mode, "language": args.language, "fps": fps, "review": args.review}
     if narrated:
+        from tools.templates import snapshot
+        if args.page or args.template:
+            brief["design"] = snapshot(PROJECTS, args.page, args.template)
         brief.update(profile="studio", planner="foundry", soundtrack="music",
                      photos=[Path(p).stem[:60] for p in args.photo])
     if editorial:
@@ -275,6 +278,8 @@ def parser():
     new.add_argument("--planner", choices=["local","foundry"], default="foundry")
     new.add_argument("--soundtrack", choices=["music","silent"], default="music")
     new.add_argument("--photo", action="append", default=[])
+    new.add_argument("--template", help="Идентификатор визуального шаблона")
+    new.add_argument("--page", help="Идентификатор страницы студии")
     new.add_argument("--cta", default="")
     new.add_argument("--fps", type=int)
     new.add_argument("--draft", action="store_true")

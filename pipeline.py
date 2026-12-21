@@ -120,6 +120,10 @@ class Production:
         else:
             text = read(self.file("script", "script.json"))["text"]
             language = self.brief["language"]
+            voice_settings = CFG["voices"][language]
+            voice = self.brief.get("design", {}).get("voice")
+            if voice and language == "ru-RU":
+                voice_settings = dict(voice_settings, name=voice)
             from tools.audio_analysis import foreign_names, russian_readings, stress_checks, reviewed_stresses
             from tools.speech_review import SpeechReview
             review = SpeechReview(text, self.root) if language.lower().startswith("ru") else None
@@ -139,14 +143,14 @@ class Production:
             save(dest / "readings.json", aliases)
             save(dest / "stress-review.json", stresses)
             try:
-                raw = make_ssml(text, segments, language, CFG["voices"][language], aliases, stresses, review)
+                raw = make_ssml(text, segments, language, voice_settings, aliases, stresses, review)
             except ValueError as exc:
                 if str(exc) not in ("Разметка изменила утверждённый текст", "Разметка изменила границы слов"):
                     raise
                 parts = re.split(r"(?<=[,.!?])\s+", text.strip())
                 segments = [{"text": part, "pause": ("comma" if part.endswith(",") else "sentence")
                              if i < len(parts) - 1 else "none"} for i, part in enumerate(parts)]
-                raw = make_ssml(text, segments, language, CFG["voices"][language], aliases, stresses, review)
+                raw = make_ssml(text, segments, language, voice_settings, aliases, stresses, review)
         parse_ssml(raw)
         (dest / "voiceover.ssml").write_text(raw, encoding="utf-8")
 

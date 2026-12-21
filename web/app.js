@@ -107,7 +107,7 @@ function icon(name) {
   return svg;
 }
 document.querySelectorAll('[data-icon]').forEach(node => node.prepend(icon(node.dataset.icon)));
-let items=[], mode='script', sampleIndex=0;
+let items=[], mode='script';
 const forms=$("#create-form").elements;
 const when = seconds => Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 const samples=[
@@ -120,18 +120,6 @@ function poster(index) {
   const [file,alt]=samples[index];
   return el('img',{className:'poster',src:'/samples/'+file+'.jpg',alt});
 }
-function sample(index) {
-  sampleIndex=(index+samples.length)%samples.length;
-  $('#sample-number').textContent='Кадр '+(sampleIndex+1)+' из '+samples.length;
-  $('#sample').replaceChildren(poster(sampleIndex));
-  $('#dots').replaceChildren(...samples.map((_,i)=>{
-    const dot=button('',()=>sample(i),i===sampleIndex?'chosen':'');
-    dot.ariaLabel='Кадр '+(i+1);return dot;
-  }));
-}
-sample(0);
-$('#back').onclick=()=>sample(sampleIndex-1);
-$('#forward').onclick=()=>sample(sampleIndex+1);
 const music=new Audio();
 music.preload='none';
 music.src='/music.wav';
@@ -151,6 +139,7 @@ function updateConfig(c) {
   else $('.voice').href='#settings';
   $('.voice>span:last-child').hidden=fixedVoice;
   $('#voice-name').textContent=mode==='audio'?'Из файла':mode==='ssml'?'Из SSML':name==='Dmitry'?'Дмитрий':name;
+  window.designStudio?.voice();
 }
 async function showView() {
   const [hash,id]=location.hash.slice(1).split('/');
@@ -161,7 +150,7 @@ async function showView() {
   currentView=['projects','prompts','settings','video'].includes(hash)?hash:'studio';
   music.pause();
   document.title=({studio:'Создать видео',projects:'Мои видео',settings:'Настройки',prompts:'Инструкции ИИ',video:'Проект'})[currentView]+' · VideoStudio';
-  if(hash==='guide' || (currentView==='studio' && !guideSeen)) openGuide();
+  if(hash==='guide') openGuide();
   document.querySelectorAll('.view').forEach(s=>{s.hidden=s.id!==currentView;});
   document.querySelectorAll('.topbar a').forEach(a=>{
     if(a.hash==='#'+(currentView==='video'?'projects':currentView)) a.setAttribute('aria-current','page');
@@ -290,7 +279,7 @@ function gallery(node,rows) {
     if(p.seconds) art.append(el('span',{className:'duration'},when(p.seconds)));
     if(p.status!=='complete') art.append(badge(p.status));
     const date=new Date(p.updated*1000).toLocaleDateString('ru',{day:'numeric',month:'long',year:'numeric'});
-    card.append(art,el('strong',{title:p.title},shortTitle(p.title)),caption(date));
+    card.append(art,el('strong',{title:p.title},shortTitle(p.title)),caption([p.page, p.profile==='studio' && p.template ? p.template[0].toUpperCase()+p.template.slice(1):'',date].filter(Boolean).join(' · ')));
     if(node.id==='recent') return card;
     if(p.status==='complete' && p.version) {
       const file=artifact(p,'video.mp4','Скачать MP4');
@@ -328,7 +317,7 @@ function drawLibrary(){
     b.querySelector('span').textContent=groups[b.dataset.library].length;
   });
   const query=$('#search').value.trim().toLowerCase();
-  const rows=groups[libraryFilter].filter(p=>p.title.toLowerCase().includes(query));
+  const rows=groups[libraryFilter].filter(p=>[p.title,p.page,p.template].join(' ').toLowerCase().includes(query));
   selectable=rows.filter(p=>p.status!=='running');
   const available=new Set(selectable.map(p=>p.id));
   for(const id of selection) if(!available.has(id)) selection.delete(id);
@@ -365,7 +354,7 @@ async function refreshProjects(){
   if(token!==requestNumber || view!==currentView)return;
   trashed=trash;
   if(list.some(p=>p.brief)){
-    const link=el('a',{href:'http://127.0.0.1:8766/',className:'primary'},'Открыть обновлённую студию');
+    const link=el('a',{href:'http://127.0.0.1:8771/',className:'primary'},'Открыть обновлённую студию');
     $('main').replaceChildren(caption('На этом порту работает старая версия VideoStudio.'),link);
     return;
   }
@@ -388,6 +377,10 @@ function showProject(data){
   const title=data.display_title||data.brief.title||data.brief.topic||data.script||'Моя озвучка';
   const h=el('header',{className:'page-header'},el('h1',{className:'project-title'},shortTitle(title)),badge(data.status));
   const main=el('section',{className:'panel stack'});
+  if(data.brief.design){
+    const d=data.brief.design;
+    main.append(caption([d.name, 'Шаблон '+d.template[0].toUpperCase()+d.template.slice(1)].filter(Boolean).join(' · ')));
+  }
   const steps={...stageActions};
   if(data.brief.mode==='audio') Object.assign(steps,{script:'Распознавание речи',voice:'Подготовка записи'});
   const preview=el('section',{className:'screen'});
@@ -693,7 +686,7 @@ onSubmit('#create-form',async form=>{
     const images=Array.from(forms.images.files);
     if(images.length>6||images.some(f=>f.size>5*1024**2))throw new Error('Можно добавить до 6 фото по 5 МБ.');
     const photos=await Promise.all(images.map(async f=>({name:f.name,content:await fileBase64(f)})));
-    const result=await api('/projects',{mode,content,photos,language:config.default_language,fps:24,review:forms.review.checked,autostart:true});
+    const result=await api('/projects',{...window.designStudio.selection(),mode,content,photos,language:config.default_language,fps:24,review:forms.review.checked,autostart:true});
     form.reset();drafts.script=drafts.topic=drafts.ssml='';chooseMode('script');forms.images.onchange();
     location.hash='video/'+result.id;
   }catch(err){error.hidden=false;error.textContent=err.message;}
@@ -731,12 +724,9 @@ onSubmit("#settings-form", async (form) => {
   notice("Настройки сохранены.");
 });
 const guide = $('#guide');
-const guideKey = 'videostudio.guide.v1';
-let guideSeen = false;
-try { guideSeen = localStorage.getItem(guideKey) === 'seen'; } catch { /* Private browsing */ }
 let guideIndex;
 const guideSteps = [
-  ['С чего начать видео?', 'Есть готовый текст? Вставьте его во вкладке «Сценарий». Если есть только идея, выберите «Тема», и ИИ напишет сценарий. Свою запись в формате WAV можно загрузить во вкладке «Моя озвучка».'],
+  ['С чего начать видео?', 'Выберите шаблон и посмотрите слайды. Для постоянного оформления создайте страницу с названием, логотипом и голосом. Затем вставьте сценарий, задайте тему или загрузите свою запись.'],
   ['Проверьте текст и звук', 'Нажмите ▶ рядом с музыкой, чтобы её послушать. Хотите прочитать сценарий до записи голоса? Отметьте «Проверить текст до озвучки» и нажмите «Создать видео». После проверки выберите «Утвердить и продолжить».'],
   ['Отредактируйте и скачайте', 'Откройте проект в разделе «Мои видео». Нажмите на название сцены, чтобы перейти к ней. После правок нажмите «Запустить» и дождитесь сборки. Готовое видео можно скачать в формате MP4.']
 ];
@@ -774,9 +764,7 @@ $('#guide-open').onclick = openGuide;
 $('#guide-prev').onclick = () => guideIndex ? showStep(guideIndex-1) : guide.close();
 $('#guide-next').onclick = () => guideIndex < guideSteps.length-1 ? showStep(guideIndex+1) : guide.close();
 guide.onclose = () => {
-  guideSeen = true;
   if(location.hash==='#guide') history.replaceState(null,'','#studio');
-  try { localStorage.setItem(guideKey,'seen'); } catch { /* Keep the choice for this page. */ }
 };
 window.addEventListener("beforeunload", (event) => {
   if (promptDirty()) event.preventDefault();

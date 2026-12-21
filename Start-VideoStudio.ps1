@@ -1,4 +1,4 @@
-param([int]$Port = 8766, [switch]$NoBrowser)
+param([int]$Port = 8771, [switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'
 $python = Join-Path $PSScriptRoot '.venv/Scripts/python.exe'
 if (-not (Test-Path -LiteralPath $python) -or -not (Test-Path (Join-Path $PSScriptRoot 'renderer/node_modules/remotion'))) {

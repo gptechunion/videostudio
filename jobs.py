@@ -157,6 +157,8 @@ class Job:
                 from tools.narrated import clean_copy, fit_layouts
                 code.extend([source(clean_copy), source(fit_layouts)])
             if stage == "render":
+                if "design" in self.brief:
+                    identity.append(self.brief["design"])
                 from tools.narrated import number_list, subscription_outro
                 code.extend([source(number_list), source(subscription_outro)])
                 files.extend([ROOT / "tools/soundtrack.py", ROOT / "tools/motion.py", ROOT / "tools/shot_review.py"])
@@ -170,6 +172,8 @@ class Job:
             files += [ROOT / "schemas" / (role + ".json"), ROOT / "providers/azure_foundry.py"]
         if stage == "sound" and self.brief["mode"] != "ssml":
             identity.append(CFG["voices"][self.brief["language"]])
+            if voice := self.brief.get("design", {}).get("voice"):
+                identity.append(voice)
             if self.brief.get("say_sum_once"):
                 identity.append("say_sum_once")
         if (stage, self.brief["mode"]) in (("sound", "ssml"), ("voice", "audio")):

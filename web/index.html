@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>VideoStudio</title>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/templates.css">
   <script src="/app.js" defer></script>
+  <script src="/templates.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -19,7 +21,22 @@
   </header>
   <main>
     <section id="studio" class="view">
-      <header class="page-header"><div><h1>Создать видео</h1><p>Выберите, с чего начать. Студия добавит графику, музыку и анимацию подписки.</p></div><span class="format" data-icon="portrait">9:16 <i></i> 1080 × 1920</span></header>
+      <header class="page-header design-header">
+        <div><h1>Создать видео</h1><p>Выберите оформление и добавьте свой материал.</p></div>
+        <div class="page-picker">
+          <label for="page-choice">Страница</label>
+          <select id="page-choice" aria-label="Выберите страницу"><option value="">Без привязки</option></select>
+          <button type="button" id="page-edit" title="Настроить страницу" aria-label="Настроить страницу" data-icon="sliders" hidden></button>
+          <button type="button" id="page-add" data-icon="plus">Новая страница</button>
+        </div>
+      </header>
+      <section id="designs" aria-labelledby="design-title">
+        <div class="section-header"><h2 id="design-title">Шаблоны</h2>
+          <button type="button" id="page-pin" class="link" hidden>Закрепить за страницей</button>
+          <span class="format" data-icon="portrait">9:16 <i></i> 1080 × 1920</span>
+        </div>
+        <div id="templates" role="group" aria-label="Шаблон видео"></div>
+      </section>
       <aside hidden id="setup-note">Для создания видео подключите сервисы Azure. Пока можно изучить примеры и послушать музыку. <a class="link" href="#settings">Открыть настройки</a></aside>
       <div class="desk">
         <form id="create-form" class="creator panel">
@@ -54,8 +71,9 @@
           <p class="error" id="create-error" hidden role="alert"></p>
         </form>
         <section class="demo" aria-label="Предпросмотр стиля">
-          <div class="demo-title"><span data-icon="layers">Примеры оформления</span><span id="sample-number"></span></div>
+          <div class="demo-title"><span data-icon="layers" id="preview-name">Пример оформления</span><span id="sample-number"></span></div>
           <div id="sample" class="sample"></div>
+          <button id="preview-play" type="button" class="link" data-icon="play">Показать слайды</button>
           <div class="demo-controls"><button type="button" class="icon-only" aria-label="Предыдущий кадр" id="back" data-icon="back"></button><div id="dots"></div><button type="button" aria-label="Следующий кадр" class="icon-only" id="forward" data-icon="chevron"></button></div>
         </section>
       </div>
@@ -160,6 +178,27 @@
     </section>
   </main>
 
+  <dialog id="page-dialog" aria-labelledby="page-heading">
+    <form id="page-form" class="stack">
+      <div class="section-header"><h2 id="page-heading">Новая страница</h2><button type="button" data-close aria-label="Закрыть">×</button></div>
+      <p class="subtle">Сохраните оформление для своего канала. Уже созданные видео останутся без изменений.</p>
+      <label>Название в кадре<input name="brand" maxlength="32" placeholder="Например, Кофе и бизнес" required></label>
+      <div class="brand-upload">
+        <span id="logo-box" data-icon="photo"></span>
+        <label class="attach">Загрузить логотип<input name="logo" type="file" class="sr-only" accept="image/png,image/jpeg,image/webp"></label>
+        <button class="link" type="button" id="clear-logo" hidden>Убрать</button>
+        <small>PNG, JPEG, WebP до 2 МБ</small>
+      </div>
+      <label>Шаблон по умолчанию<select name="template"></select></label>
+      <div class="field-pair">
+        <label>Диктор<select name="voice"><option value="">Из настроек студии</option><option value="ru-RU-DmitryNeural">Дмитрий</option><option value="ru-RU-SvetlanaNeural">Светлана</option></select></label>
+        <label>Фоновая музыка<select name="gap"><option value="25">Едва слышно</option><option value="20" selected>Тихо</option><option value="17">Чуть громче</option></select></label>
+      </div>
+      <label>Финальная фраза на экране<input name="cta" required maxlength="32" value="Подпишитесь"></label>
+      <p id="page-error" class="error" role="alert" hidden></p>
+      <div class="toolbar end"><button type="button" class="link danger" id="page-delete" hidden>Удалить страницу</button><button type="button" data-close>Отмена</button><button class="primary">Сохранить</button></div>
+    </form>
+  </dialog>
   <dialog id="guide" aria-labelledby="guide-title" aria-describedby="guide-copy">
     <div class="guide-art" aria-hidden="true"></div>
     <button type="button" class="icon-only" data-close aria-label="Закрыть подсказки">×</button>

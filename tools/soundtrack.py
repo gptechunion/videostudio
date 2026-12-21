@@ -68,7 +68,7 @@ def mix_score(plan, voice, dest, cancelled):
     levels = (np.max(np.abs(windows), axis=1) > rms(speech)*.25).astype(float)
     smooth = np.convolve(np.pad(levels, 12, mode="edge"), np.hanning(25)/12, mode="valid")
     music *= np.interp(np.arange(samples)/960, np.arange(len(smooth)), 1 - .52*smooth)[:,None]
-    gap = min(30, max(14, float(CFG["render"].get("music_below_voice_db", 20))))
+    gap = min(30, max(14, float(plan.get("design", {}).get("gap", CFG["render"].get("music_below_voice_db", 20)))))
     if rms(music) < 1e-7:
         raise ValueError("Не удалось создать музыкальную подложку")
     music *= rms(speech) / rms(music) * 10**(-gap/20)

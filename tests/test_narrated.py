@@ -65,6 +65,53 @@ class NarratedTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
+    def test_page_snapshot_and_voice(self):
+        from tools.templates import update_page, pages
+        page = update_page(self.root, dict(name="Кофе и бизнес", template="tech",
+                           voice="ru-RU-SvetlanaNeural", gap=25, cta="Больше о кофе"))
+        pid = web_app.create_project(dict(mode="script", content=TEXT, language="ru-RU",
+                                        fps=24, page=page["id"], template="premium"))["id"]
+        update_page(self.root, {"id":page["id"], "delete":True})
+        self.assertFalse(pages(self.root))
+        state = web_app.cli("run", pid, "--to", "sound")
+        self.assertEqual(state["brief"]["design"]["template"], "premium")
+        self.assertIn("ru-RU-SvetlanaNeural", Path(state["artifacts"]["voiceover.ssml"]).read_text("utf8"))
+        with self.assertRaises(ValueError):
+            web_app.cli("new", "--topic", "Кофе", "--page", page["id"])
+        with self.assertRaises(ValueError):
+            web_app.cli("new", "--topic", "Кофе", "--template", "неизвестный")
+
+    def test_gallery_and_page_validation(self):
+        from tools.templates import update_page, CATALOG, snapshot
+        self.assertEqual(len(CATALOG), 6)
+        self.assertEqual(snapshot(self.root, None, None), {"template":"namo"})
+        for key in CATALOG:
+            for slide in range(3):
+                with Image.open(web_app.WEB / "templates" / f"{key}-{slide}.jpg") as image:
+                    self.assertEqual(image.size, (540, 960))
+        for extra in ({"name":" "},{"logo":"wrong"},{"gap":70},{"voice":"bad"}):
+            with self.assertRaises(ValueError):
+                update_page(self.root, dict({"name":"Профиль","template":"minimal"}, **extra))
+
+    @unittest.skipUnless(os.environ.get("VS_RENDER_TEST") == "1", "requires Chromium")
+    def test_branded_render(self):
+        import base64
+        from tools.templates import update_page
+        logo = base64.b64encode((web_app.ROOT / "renderer/src/coffee.png").read_bytes()).decode("ascii")
+        page = update_page(self.root, dict(name="Моя страница", logo=logo, template="premium",
+                           gap=25, cta="Подпишитесь на канал"))
+        with patch.dict(ENV, {"VS_BROWSER_PATH": os.environ.get("VS_TEST_BROWSER", "")}):
+            pid = web_app.cli("new", "--topic", "Подарок", "--fps", "12", "--page", page["id"])["id"]
+            result = web_app.cli("run", pid)
+            files = result["artifacts"]
+            plan = read(Path(files["plan.json"]))
+            self.assertEqual(plan["design"]["template"], "premium")
+            self.assertEqual(plan["scenes"][-1]["title"], "Подпишитесь на канал")
+            self.assertEqual(read(Path(files["mix.json"]))["musicBelowVoiceDb"], 25)
+            report = read(Path(files["frames.json"]))
+            self.assertEqual(sum("heading" in row for row in report), 3)
+            self.assertEqual(report[1]["circle"], "ok")
+
     def test_missing_photo_uses_icon_and_keeps_valid_photos(self):
         for count in (0, 1, 2):
             scenes = [dict(id=f"s{i}", layout="hero", photo=i, icon="burger", labels=[]) for i in (1, 2)]

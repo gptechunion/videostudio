@@ -1,0 +1,8 @@
+{
+  "namo": {"name":"Namo","note":"Яркая инфографика","paper":"#ffffff","ink":"#0b0b0d","accent":"#ff368b","secondary":"#b6ef43"},
+  "minimal": {"name":"Minimal","note":"Чистые линии","paper":"#f1f5ef","ink":"#153932","accent":"#08795c","secondary":"#b7e5cc"},
+  "premium": {"name":"Premium","note":"Золото и графит","paper":"#191817","ink":"#fff8e7","accent":"#e4bd7a","secondary":"#514131"},
+  "tech": {"name":"Tech","note":"Неоновая сетка","paper":"#100e35","ink":"#f7f7ff","accent":"#59f7ee","secondary":"#6354ee"},
+  "news": {"name":"News","note":"Новостной эфир","paper":"#101f3d","ink":"#ffffff","accent":"#fa364c","secondary":"#26457c"},
+  "editorial": {"name":"Editorial","note":"Журнальная вёрстка","paper":"#ffebd5","ink":"#51202a","accent":"#b22e27","secondary":"#ffab8d"}
+}

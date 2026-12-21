@@ -9,3 +9,5 @@ logs
 *.zip
 Студия
 .git
+
+.codex-attachments

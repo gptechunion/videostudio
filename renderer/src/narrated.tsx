@@ -9,17 +9,17 @@ const paper = '#fff';
 const colors = ['#ff368b', '#b6ef43', '#ff8a00'];
 const textOn = (background?:string) => background===colors[0] ? paper : ink;
 const clamp = (v:number) => Math.min(1, Math.max(0, v));
-const ease = (t:number) => 1 - Math.pow(1 - clamp(t), 4);
-const center: React.CSSProperties = {display:'flex', alignItems:'center', justifyContent:'center', textAlign:'center'};
-const region = (y:number, w:number, h:number):React.CSSProperties =>
+export const ease = (t:number) => 1 - Math.pow(1 - clamp(t), 4);
+export const center: React.CSSProperties = {display:'flex', alignItems:'center', justifyContent:'center', textAlign:'center'};
+export const region = (y:number, w:number, h:number):React.CSSProperties =>
   ({position:'absolute', left:540 - w/2, top:y - h/2, width:w, height:h, ...center});
 
 // The exact loaded Inter glyphs define the line breaks. Balance a short last line
 // and keep Russian prepositions with their object. All text boxes have hard budgets.
-function fit(value:string, width:number, height:number, max:number, weight:number) {
+function fit(value:string, width:number, height:number, max:number, weight:number, font:string) {
   const ctx = document.createElement('canvas').getContext('2d')!;
   const words = value.trim().replace(/(^|\s)(в|с|к|на|от|до|за|по|и|не|из|для)\s+/gi, '$1$2\u00a0').split(/ +/);
-  ctx.font = weight + ' 100px Inter';
+  ctx.font = weight + ' 100px ' + font;
   const widths = words.map(w => ctx.measureText(w).width / 100);
   const space = ctx.measureText(' ').width / 100;
   for(let size=max;size>=30;size-=2) {
@@ -39,9 +39,9 @@ function fit(value:string, width:number, height:number, max:number, weight:numbe
   throw new Error('Для безопасной зоны сократите надпись «'+value+'»');
 }
 
-function copy(value:string,w:number,h:number,max:number,weight=900,marker='#b6ef43') {
+export function copy(value:string,w:number,h:number,max:number,weight=900,marker='#b6ef43',font='Inter') {
   if(!value) return null;
-  const {size,lines}=fit(value.replace(/\*/g,''),w,h,max,weight);
+  const {size,lines}=fit(value.replace(/\*/g,''),w,h,max,weight,font);
   const marked=value.match(/\*([^*]+)\*/);
   // Track character offsets across a line break, including nonbreaking spaces.
   let offset=0;
@@ -57,13 +57,13 @@ function copy(value:string,w:number,h:number,max:number,weight=900,marker='#b6ef
       : {background:'linear-gradient(transparent 78%, '+marker+' 78%, '+marker+' 93%, transparent 93%)'};
     return <>{line.slice(0,from)}<span style={underline}>{line.slice(from,to)}</span>{line.slice(to)}</>;
   };
-  return <div style={{fontWeight:weight,fontSize:size,letterSpacing:weight===900?'-.045em':'-.015em',
+  return <div style={{fontFamily:font,fontWeight:weight,fontSize:size,letterSpacing:weight===900?'-.045em':'-.015em',
     lineHeight:1.09,textAlign:'center',whiteSpace:'nowrap'}}>
     {lines.map((line,i)=><div key={i}>{highlight(line)}</div>)}
   </div>;
 }
 
-function ObjectArt({s,t}:{s:Shot;t:number}) {
+export function ObjectArt({s,t}:{s:Shot;t:number}) {
   const question=s.layout==='question';
   const r=s.circle?.radius ?? 288;
   const stroke=s.circle?.stroke ?? 0;
@@ -124,7 +124,7 @@ function Product({name,size}:{name:string;size:number}){
   return <Img src={staticFile('photo-'+name+'.png')} style={{width:size,height:size,objectFit:'contain'}}/>;
 }
 
-function StillLife({s,t,y,size}:{s:Shot;t:number;y:number;size:number}){
+export function StillLife({s,t,y,size}:{s:Shot;t:number;y:number;size:number}){
   const {items=[],entry=0,kind}=s.motion||{};
   const join=entry>0 ? ease((t-entry)/.47) : 1;
   const count=items.length;
@@ -154,9 +154,9 @@ function StillLife({s,t,y,size}:{s:Shot;t:number;y:number;size:number}){
 }
 
 // Thousands and the currency form one typographic unit. Shrink to the cell, never wrap digits.
-const amount = (text:string) => text.replace(/\s+/g,'\u00a0');
+export const amount = (text:string) => text.replace(/\s+/g,'\u00a0');
 
-function Bill({s,t}:{s:Shot;t:number}){
+export function Bill({s,t,tint}:{s:Shot;t:number;tint?:string}){
   const total=!!s.bill;
   const {values,labels,pictures}=s.bill||{values:s.numbers,labels:s.labels,pictures:s.motion!.pictures};
   const cues=s.motion!.cues;
@@ -177,7 +177,7 @@ function Bill({s,t}:{s:Shot;t:number}){
       <div style={{position:'absolute',left:50,top:55,width:750,borderBottom:'5px dotted #bdbdbd'}}/>
 
       {values.map((value,i)=>{
-        const active=!total && current===i, bg=active?[colors[1],colors[2],colors[0]][i]:paper;
+        const active=!total && current===i, bg=active?(tint || [colors[1],colors[2],colors[0]][i]):paper;
         if(!total && t<starts[i]) return null;
         return <div key={i} style={{...center,position:'absolute',top:84+i*192,left:30,width:790,height:175,
           borderRadius:29,background:bg,color:textOn(bg)}}>
@@ -191,7 +191,7 @@ function Bill({s,t}:{s:Shot;t:number}){
         </div>;
       })}
       {total && <div style={{...center,position:'absolute',left:30,top:89+values.length*192,width:790,height:148,
-        justifyContent:'space-between',background:colors[1],padding:'0 38px',opacity:sum}}>
+        justifyContent:'space-between',color:ink,background:tint||colors[1],padding:'0 38px',opacity:sum}}>
         {copy('ИТОГО',260,112,63)}{copy(amount(s.numbers[0]),440,115,94)}
       </div>}
       <div style={{position:'absolute',bottom:43,left:146,width:558,height:65,background:

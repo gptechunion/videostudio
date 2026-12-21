@@ -2,6 +2,7 @@ import React from 'react';
 import { AbsoluteFill, Audio, Img, staticFile, useCurrentFrame } from 'remotion';
 import '@fontsource/inter/900.css';
 import { Icon } from './icons';
+import { Design, PageLabel, StyledScene, StyledTransition } from './styled';
 import { narratedScene } from './narrated';
 
 type Scene = {
@@ -36,6 +37,7 @@ type Scene = {
 };
 export type EditorialPlan = {
   narrated?: boolean;
+  design?: Design;
   profile: 'editorial';
   fps: number;
   soundtrack: string;
@@ -685,7 +687,10 @@ export const Editorial: React.FC<{ plan: EditorialPlan }> = ({ plan }) => {
   const boundary = plan.scenes.find((s) =>
     (!plan.narrated || s.subscribe || s.transition) && s.startFrame > 0 && Math.abs(s.startFrame - f) < plan.fps * 0.32);
   // Reuse the coffee film's exact outro and iris. Fit the click inside short spoken calls.
-  const shot = !plan.narrated ? scene(active, t, i)
+  const design = plan.design;
+  const styled = plan.narrated && design && design.template !== 'namo';
+  const shot = styled ? <StyledScene s={active} t={t} index={i} duration={duration} design={design}/> :
+    !plan.narrated ? scene(active, t, i)
     : active.subscribe ? outro(active, Math.max(t, 2.7 * t / duration))
     : narratedScene(active, t, i === 0);
   return (
@@ -694,7 +699,9 @@ export const Editorial: React.FC<{ plan: EditorialPlan }> = ({ plan }) => {
     >
       {plan.soundtrack === 'music' && <Audio src={staticFile('score.wav')} />}
       {shot}
-      {boundary && transition(boundary, (f - boundary.startFrame) / plan.fps)}
+      {design?.name && <PageLabel design={design}/>}
+      {boundary && (styled ? <StyledTransition design={design} dt={(f-boundary.startFrame)/plan.fps}/> :
+        transition(boundary, (f - boundary.startFrame) / plan.fps))}
     </AbsoluteFill>
   );
 };
