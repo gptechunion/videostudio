@@ -23,11 +23,12 @@ language: ru-RU
 voices:
   ru-RU:
     name: ru-RU-DmitryNeural
-    rate: "+28%"
+    rate: "+18%"
+    expressive: true
     intro_ms: 600
     outro_ms: 500
-    sentence_ms: 120
-    comma_ms: 70
+    sentence_ms: 160
+    comma_ms: 125
 render:
   concurrency: 2
   timeout_seconds: 3600

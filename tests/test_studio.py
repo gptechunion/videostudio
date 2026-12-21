@@ -212,7 +212,7 @@ class StudioTest(unittest.TestCase):
         text = "Бургер стоит шесть, а кассир стои́т рядом."
         ssml = make_ssml(text, [{"text": text, "pause": "none"}], "ru-RU", CFG["voices"]["ru-RU"])
         self.assertIn('ph="ˈstoɪt">стоит</phoneme> шесть', ssml)
-        self.assertIn('ph="stɐˈit">стоит</phoneme> рядом', ssml)
+        self.assertIn('ph="stɐˈjit">стоит</phoneme> рядом', ssml)
         self.assertNotIn("́", ssml)
         words = [{"text": w, "start": i * 0.3, "end": i * 0.3 + 0.2} for i, w in enumerate(
             ["Бургер", "стоит", "шесть", "а", "кассир", "стоит", "рядом"])]
@@ -303,7 +303,7 @@ class StudioTest(unittest.TestCase):
         self.assertEqual([c["text"] for c in caps], ["Всё дело в комбо-наборах.", "Они работают как уловка."])
         self.assertEqual(caps[1]["start"], round(5 * .4 * 30))
         ssml = make_ssml("Раз, два. Три.", [{"text": "Раз, два. Три.", "pause": "none"}], "ru-RU", CFG["voices"]["ru-RU"])
-        self.assertIn('type="Sentenceboundary-exact" value="120ms"', ssml)
+        self.assertIn('type="Sentenceboundary-exact" value="160ms"', ssml)
         self.assertNotIn("<break", ssml)
         self.assertEqual(parse_ssml(ssml), "Раз, два. Три.")
         board = storyboard({"scenes": [dict(SCENES[0], title="Хук: Свет")]},

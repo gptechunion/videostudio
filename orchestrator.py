@@ -183,6 +183,7 @@ def project_command(args, root):
             new = "script-" + uuid.uuid4().hex + ".txt"
             (root / new).write_text(data, encoding="utf-8")
             job.brief.pop("topic", None)
+            job.brief["say_sum_once"] = getattr(args, "say_sum_once", False)
             job.brief.update(mode="script", input=new, title=" ".join(body.split())[:64])
             invalidate(state, "script", job.graph)
             job.commit()
@@ -292,6 +293,8 @@ def parser():
             s.add_argument("stage", choices=STAGES)
         if cmd == "set-script":
             s.add_argument("file", type=Path)
+            s.add_argument("--say-sum-once", action="store_true",
+                           help="Произнести «сум» только при первой цене, сохранив валюту в графике")
         if cmd == "scene":
             s.add_argument("scene")
             s.add_argument("note")

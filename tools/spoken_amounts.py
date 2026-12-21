@@ -21,6 +21,35 @@ _VALUES = {
         семьсот/семисот восемьсот/восьмисот девятьсот/девятисот"""),
 }
 _WORD = "(?:" + "|".join(_VALUES) + ")"
+# Preserve the original digits in SSML and graphics. Only the voice uses these forms.
+_NOM = {v: k for k, v in reversed(list(_VALUES.items()))}
+_GEN = {v: k for k, v in _VALUES.items()}
+_GEN.update({1: "одной", 2: "двух", 3: "трёх"})
+THOUSANDS = re.compile(r"(?<![\w.,])([1-9]\d{0,2})[ \u00a0\u202f]?000(?=\s*(?:сум(?:а|ов)?|рубл\w*|₽|евро|доллар\w*)(?!\w))", re.I)
+
+
+def read_thousands(number, prefix):
+    """Whole thousands in prices. One and two agree with feminine тысяча."""
+    n = int("".join(number.split())) // 1000
+    genitive = re.search(r"\b(?:вместо|от|до|без|около|больше|меньше|свыше|из|ниже|выше)\s+$", prefix, re.I)
+    forms = _GEN if genitive else _NOM
+    parts = []
+    if n >= 100:
+        parts.append(forms[n // 100 * 100])
+    tail = n % 100
+    if tail >= 20:
+        parts.append(forms[tail // 10 * 10])
+        tail %= 10
+    if tail:
+        parts.append(forms[tail] if genitive else {1:"одна", 2:"две"}.get(tail, forms[tail]))
+    if genitive:
+        unit = "тысячи" if tail == 1 else "тысяч"
+    elif tail == 1:
+        unit = "тысяча"
+    else:
+        unit = "тысячи" if 2 <= tail <= 4 else "тысяч"
+    return " ".join([*parts, unit])
+
 _AMOUNT = re.compile(
     rf"\b(?P<number>{_WORD}(?:\s+{_WORD})*)\s+"
     r"(?P<unit>процент(?:а|ов)?|доллар(?:а|ов)?|рубль|рубля|рублей|евро)\b", re.I)

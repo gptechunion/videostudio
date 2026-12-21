@@ -5,3 +5,4 @@ PyYAML==6.0.3
 filelock==3.20.3
 Pillow==11.3.0
 numpy==2.3.5
+num2words==0.5.14

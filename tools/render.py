@@ -25,7 +25,35 @@ def normalize_for_stt(src, dest):
                     "-c:a", "pcm_s16le", str(dest)], check=True, timeout=300)
 
 
+class FrameReviewError(ValueError):
+    def __init__(self, issues, repairs):
+        super().__init__("Проверьте motion.jpg. " + ", ".join(issues[:4]))
+        self.repairs = repairs
+
+
 def render(plan, wav, dest, cancelled):
+    try:
+        _render_once(plan, wav, dest, cancelled)
+    except FrameReviewError as exc:
+        if not plan.get("narrated") or not exc.repairs:
+            raise
+        cancelled()
+        # One bounded retry, with the same voice, timing, pictures and approved copy.
+        for scene in plan["scenes"]:
+            if scene["id"] not in exc.repairs:
+                continue
+            scene["compactTitle"] = True
+            if scene["layout"] == "question":
+                scene.update(layout="hero", transition="sweep")
+                scene.pop("circle", None)
+                scene["motion"]["kind"] = "hero"
+        save(dest / "frame-repair.json", {"scenes": sorted(exc.repairs), "reason": str(exc)})
+        save(dest / "plan.json", plan)
+        (dest / "video.mp4").unlink()
+        _render_once(plan, wav, dest, cancelled)
+
+
+def _render_once(plan, wav, dest, cancelled):
     with tempfile.TemporaryDirectory(dir=dest) as public:
         if wav is not None:
             shutil.copyfile(wav, Path(public) / ("score.wav" if plan.get("profile")=="editorial" else "voiceover.wav"))
@@ -123,6 +151,7 @@ def contact_sheet(plan, dest, cancelled):
     strip = Image.new("RGB", (3*164-4, len(scenes)*288-4), "#242527")
     report = []
     issues = []
+    repairs = set()
     ffmpeg = binary("ffmpeg")
     fps = plan["fps"]
     for i, scene in enumerate(scenes):
@@ -162,12 +191,15 @@ def contact_sheet(plan, dest, cancelled):
                             entry["pinkText"] = "white"
                     except ValueError as exc:
                         issues.append(f"{scene['id']} ({frame}) {exc}")
+                        if not scene.get("subscribe") and ("центрирование" in str(exc) or scene["layout"] == "question"):
+                            repairs.add(scene["id"])
                 if scene.get("layout") == "question":
                     try:
                         check_circle(image, scene["circle"])
                         entry["circle"] = "ok"
                     except ValueError as exc:
                         entry["circle"] = str(exc)
+                        repairs.add(scene["id"])
                         issues.append(f"{scene['id']} ({frame}) {exc}")
                 if j == 1:
                     if i == 0:
@@ -185,4 +217,4 @@ def contact_sheet(plan, dest, cancelled):
     strip.save(dest/"motion.jpg", quality=91)
     save(dest/"frames.json", report)
     if issues:
-        raise ValueError("Проверьте motion.jpg. " + ", ".join(issues[:4]))
+        raise FrameReviewError(issues, repairs)

@@ -41,7 +41,7 @@ def amount_cues(words, values, duration):
 
 def prices(values):
     """Return exact amounts only when every item has the same supported currency."""
-    amounts = [re.fullmatch(r"([$€])(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?) (₽)", s)
+    amounts = [re.fullmatch(r"([$€])(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)(₽|сум)", "".join(s.split()))
                for s in values]
     if not all(amounts) or len({m[1] or m[4] for m in amounts}) != 1:
         return []
@@ -51,6 +51,29 @@ def prices(values):
 def is_total(items, total):
     values = prices([*items, total])
     return bool(values) and sum(values[:-1]) == values[-1]
+
+
+def add_on_receipt(previous, row):
+    """Carry the actual earlier line into a two-item bill, never split one price into two."""
+    if (not previous or previous["layout"] not in ("stat", "hero", "focus") or row["layout"] not in ("stat", "hero", "focus")
+            or len(previous["numbers"]) != 1 or len(row["numbers"]) != 1
+            or not re.search(r"\b(?:добавить|добавляем|добавляете|добавьте|в дополнение)\b", row["source"], re.I)):
+        return False
+    pair = previous["numbers"] + row["numbers"]
+    if not prices(pair):
+        return False
+    labels = []
+    keys = []
+    for item in (previous, row):
+        hits = list(PRODUCT.finditer(item["source"]))
+        if len(hits) != 1:
+            return False
+        keys.append(hits[0].lastgroup)
+        labels.append(hits[0][0].capitalize())
+    if keys[0] == keys[1]:
+        return False
+    row.update(layout="receipt", labels=labels, numbers=pair, detail="", photo=0, carried=True)
+    return True
 
 
 def direct_motion(plan, words):
@@ -63,6 +86,7 @@ def direct_motion(plan, words):
         if row.get("subscribe"):
             continue
         prev = scenes[i-1] if i else None
+        carried = add_on_receipt(prev, row)
         src = row["source"]
         start = row["startFrame"] / fps
         duration = (row["endFrame"] - row["startFrame"]) / fps
@@ -79,7 +103,8 @@ def direct_motion(plan, words):
         if layout == "focus" and not nums:
             layout = ("hero", "focus", "poster")[focus_index % 3]
             focus_index += 1
-        cues = amount_cues(spoken, nums, duration)
+        cues = ([0] + amount_cues(spoken, nums[1:], duration) if carried
+                else amount_cues(spoken, nums, duration))
         # Only extend a receipt when the next spoken amount actually balances it.
         if (layout == "stat" and prev and prev["layout"] == "receipt"
                 and re.search(r"\b(?:итого|вместе|сумм\w*|всего|завтрак\w*)\b", src, re.I)

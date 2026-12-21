@@ -496,6 +496,7 @@ function displaySettings(data, language = data.default_language) {
   updateConfig(data);
   const form = $("#settings-form");
   for (const key of ["base_url", "deployment", "region"]) form.elements[key].value = data[key];
+  form.elements.image_deployment.value = data.image_deployment || "";
   for (const key of ["foundry_key", "speech_key"]) form.elements[key].value = "";
   $("#foundry-key-status").textContent = data.foundry_configured ? "· ключ сохранён" : "· ключ не задан";
   $("#speech-key-status").textContent = data.speech_configured ? "· ключ сохранён" : "· ключ не задан";

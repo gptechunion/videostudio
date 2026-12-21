@@ -29,6 +29,8 @@ STYLE_DOCS = {
 
 
 def model_instructions(stage):
+    if stage == "pronunciation":
+        return prompt("pronunciation")
     return "\n".join([prompt(ROLES[stage]), *((STYLE / name).read_text("utf-8")
                                               for name in STYLE_DOCS.get(stage, ()))])
 
@@ -118,21 +120,33 @@ class Production:
         else:
             text = read(self.file("script", "script.json"))["text"]
             language = self.brief["language"]
-            from tools.audio_analysis import foreign_names, russian_readings
-            names = foreign_names(text) if language.lower().startswith("ru") else []
+            from tools.audio_analysis import foreign_names, russian_readings, stress_checks, reviewed_stresses
+            from tools.speech_review import SpeechReview
+            review = SpeechReview(text, self.root) if language.lower().startswith("ru") else None
+            names = foreign_names(" ".join(review.words.values())) if review else []
+            checks = stress_checks(text) if language.lower().startswith("ru") else []
             def checked(result):
-                return result["segments"], russian_readings(names, result)
-            segments, aliases = self.model("sound", text=text, names=names, check=checked)
+                return result, russian_readings(names, result), reviewed_stresses(checks, result)
+            result, aliases, stresses = self.model("sound", text=text, names=names, stress_checks=checks,
+                                                  check=checked, **(review.inputs() if review else {}))
+            segments = result["segments"]
+            if review:
+                review.resolve(result, aliases, self.model, automatic_currency=not self.brief.get("say_sum_once"))
+                if self.brief.get("say_sum_once"):
+                    review.say_sum_once()
+                save(dest / "pronunciation.json", dict(plan=review.plan, pending=review.pending,
+                                                       unconfirmed=review.unconfirmed))
             save(dest / "readings.json", aliases)
+            save(dest / "stress-review.json", stresses)
             try:
-                raw = make_ssml(text, segments, language, CFG["voices"][language], aliases)
+                raw = make_ssml(text, segments, language, CFG["voices"][language], aliases, stresses, review)
             except ValueError as exc:
                 if str(exc) not in ("Разметка изменила утверждённый текст", "Разметка изменила границы слов"):
                     raise
                 parts = re.split(r"(?<=[,.!?])\s+", text.strip())
                 segments = [{"text": part, "pause": ("comma" if part.endswith(",") else "sentence")
                              if i < len(parts) - 1 else "none"} for i, part in enumerate(parts)]
-                raw = make_ssml(text, segments, language, CFG["voices"][language], aliases)
+                raw = make_ssml(text, segments, language, CFG["voices"][language], aliases, stresses, review)
         parse_ssml(raw)
         (dest / "voiceover.ssml").write_text(raw, encoding="utf-8")
 
@@ -151,12 +165,20 @@ class Production:
             parse_ssml(ssml)
             words = azure_speech.synthesize(ssml, wav, self.brief["language"], self.usage)
             save(dest / "word_boundaries.json", words)
+            from tools.audio_analysis import restore_aliases, synthesis_times
+            if self.brief["mode"] != "ssml":
+                words = restore_aliases(words, ssml)
+            words = synthesis_times(words, ssml)
             info = wav_info(wav)
             # With Tailing-exact Azure trims the closing silence but still reports the last word's full duration.
             words = [{**w, "end": min(w["end"], info["seconds"])} for w in words]
             if (info["sampleRate"], info["channels"], info["bits"]) != (48000, 1, 16):
                 raise ValueError("Azure Speech вернул неверный формат WAV")
         save(dest / "audio_analysis.json", analysis(words, wav_info(wav)))
+        if "sound" in self.inputs and self.file("sound", "pronunciation.json").is_file():
+            from tools.speech_review import remember
+            self.cancelled()
+            remember(self.root, read(self.file("sound", "pronunciation.json"))["pending"])
 
     def board(self, dest):
         audio = read(self.file("voice", "audio_analysis.json"))

@@ -17,7 +17,8 @@ from tools.score import score
 from tools.script_text import check_copy
 
 NUMBER = re.compile(
-    r"[+−-]?[$€₽£]?\d+(?:[.,]\d+)?(?:[ \u00a0]?(?:%|₽|€|\$|км|мин|час|кг|руб|сум|млн|млрд|градусов|мс|м|г|л|с)\b|[ \u00a0]?[%₽€$])?",
+    r"[+−-]?[$€₽£]?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?!\d)|\d+)(?:[.,]\d+)?"
+    r"(?:[ \u00a0\u202f]?(?:(?:км|мин|час|кг|руб|сум|млн|млрд|градусов|мс|м|г|л|с)\b|[%₽€$]))?",
     re.IGNORECASE,
 )
 ICONS = {
@@ -106,7 +107,7 @@ def chart(numbers):
     if len(units) != 1 or any(n.startswith(("-", "−")) for n in numbers):
         return []
     values = [
-        float(re.search(r"\d+(?:[.,]\d+)?", n)[0].replace(",", ".")) for n in numbers
+        float(re.search(r"\d+(?:[.,]\d+)?", "".join(n.split()))[0].replace(",", ".")) for n in numbers
     ]
     return [v / max(values) for v in values] if values and max(values) else []
 
@@ -215,7 +216,7 @@ class Editorial(Production):
         )
 
     def propose(self, stage, rows, dest, **context):
-        photos = self.brief["photos"]
+        photos = context.pop("photos", self.brief["photos"])
         output = []
         for i in range(0, len(rows), 6):
             batch = rows[i : i + 6]

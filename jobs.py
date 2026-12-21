@@ -118,6 +118,10 @@ class Job:
                       sorted(p for p in STYLE.glob("*") if p.name!="EDITORIAL.md"))
         if stage in ("voice", "board", "sound"):
             files.append(ROOT / "tools/audio_analysis.py")
+        if stage == "sound":
+            files.extend([ROOT / "tools/spoken_amounts.py", ROOT / "tools/speech_review.py",
+                          ROOT / "tools/ru_numbers.py", ROOT / "schemas/pronunciation.json",
+                          prompt_path("pronunciation")])
         from pipeline import ROLES
         from studio import ENV
         identity = []
@@ -139,6 +143,12 @@ class Job:
                 files += [ROOT/"tools/direction.py", ROOT/"tools/score.py", *sorted(self.root.glob("photo-*.png"))]
             uses_model = uses_model and self.brief["planner"] == "foundry"
         if self.narrated:
+            if stage in ("concept", "board", "edit"):
+                files.extend([ROOT / "tools/product_art.py", ROOT / "tools/headings.py", ROOT / "tools/motion.py"])
+                identity.append(ENV.get("VS_IMAGE_DEPLOYMENT"))
+            if stage == "board":
+                files.extend(sorted((ROOT / "style-library/products").glob("*.png")))
+                files.append(ROOT / "providers/azure_images.py")
             if stage == "board":
                 from tools.narrated import screen_rows, spoken_beats, validate_titles
                 code.extend([source(spoken_beats), source(screen_rows), source(validate_titles)])
@@ -149,7 +159,7 @@ class Job:
             if stage == "render":
                 from tools.narrated import number_list, subscription_outro
                 code.extend([source(number_list), source(subscription_outro)])
-                files.extend([ROOT / "tools/soundtrack.py", ROOT / "tools/motion.py"])
+                files.extend([ROOT / "tools/soundtrack.py", ROOT / "tools/motion.py", ROOT / "tools/shot_review.py"])
                 identity.extend([self.brief.get("title_overrides"), CFG["render"].get("music_below_voice_db")])
         if uses_model:
             cfg = {**CFG["foundry"], **CFG["foundry"]["roles"].get(stage, {})}
@@ -160,6 +170,8 @@ class Job:
             files += [ROOT / "schemas" / (role + ".json"), ROOT / "providers/azure_foundry.py"]
         if stage == "sound" and self.brief["mode"] != "ssml":
             identity.append(CFG["voices"][self.brief["language"]])
+            if self.brief.get("say_sum_once"):
+                identity.append("say_sum_once")
         if (stage, self.brief["mode"]) in (("sound", "ssml"), ("voice", "audio")):
             identity.append(CFG["voices"][self.brief["language"]]["intro_ms"])
         if stage in ("board", "edit") and self.brief.get("direction"):

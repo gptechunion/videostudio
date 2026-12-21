@@ -14,6 +14,7 @@ from tools.editorial import Editorial, NUMBER, beats, chart, verify
 from tools.render import render
 from tools.soundtrack import mix_score
 from tools.spoken_amounts import screen_amounts
+from tools.product_art import direct_products, inventory, prepare_art, visual_notes
 
 
 def letters(text):
@@ -43,14 +44,17 @@ def spoken_beats(text, audio, fps):
         idx = next((anchors[j] for j in range(pos, end) if j in anchors), None)
         start = round(words[idx]["start"] * fps) if idx is not None and cuts else 0
         # A short sentence isn't a separate slide. Keep its words with the neighbouring idea.
-        if cuts and (idx is None or start - cuts[-1]["startFrame"] < 1.65 * fps or total - start < 1.65 * fps):
+        # Short price calls need their own product shot, including spoken rubles.
+        price_cut = cuts and NUMBER.search(screen_amounts(cuts[-1]["source"]))
+        minimum = (1.15 if price_cut else 1.65) * fps
+        if cuts and (idx is None or start - cuts[-1]["startFrame"] < minimum or total - start < 1.65 * fps):
             cuts[-1]["source"] += " " + part["source"]
         else:
             cuts.append(dict(id=f"s{len(cuts)+1:02}", source=part["source"], startFrame=start))
         pos = end
     for i in range(len(cuts)-2, -1, -1):
         if (cuts[i+1]["startFrame"]-cuts[i]["startFrame"] < 2*fps
-                and not NUMBER.search(cuts[i]["source"]) and "?" not in cuts[i]["source"]):
+                and not NUMBER.search(screen_amounts(cuts[i]["source"])) and "?" not in cuts[i]["source"]):
             cuts[i+1]["startFrame"] = cuts[i]["startFrame"]
             cuts[i+1]["source"] = cuts[i]["source"] + " " + cuts[i+1]["source"]
             cuts.pop(i)
@@ -211,24 +215,37 @@ def subscription_outro(plan, words):
 
 
 class Narrated(Editorial):
+    def concept(self, dest):
+        from studio import ENV
+        script = read(self.file("script", "script.json"))
+        beats(script["text"])
+        photos, _ = inventory(script["text"], self.brief["photos"])
+        save(dest / "visual_concept.json", self.model(
+            "concept", profile="motion_concept", script=script, photos=photos,
+            request_images=bool(ENV.get("VS_IMAGE_DEPLOYMENT") and not self.brief["photos"]),
+            language=self.brief["language"]))
+
     def board(self, dest):
         audio = read(self.file("voice", "audio_analysis.json"))
         script = read(self.file("script", "script.json"))["text"]
         rows = spoken_beats(script, audio, self.brief["fps"])
         graphic_rows = list(screen_rows(rows))
         concept = read(self.file("concept", "visual_concept.json"))
+        photos = prepare_art(script, self.brief["photos"], concept, dest, self.usage, self.cancelled)
+        for row, graphic in zip(rows, graphic_rows):
+            graphic["visual"] = visual_notes(row["source"], concept["beats"])
         decisions = []
         for i in range(0, len(rows), 6):
             batch = graphic_rows[i:i+6]
             decisions.extend(self.model("board", profile="motion_board", scenes=batch, prior=decisions[-2:],
                 check=lambda result: validate_titles(result, batch), trace=dest / f"part-{i//6+1}",
-                approach=concept["approach"], language=self.brief["language"],
+                approach=concept["approach"], photos=photos, language=self.brief["language"],
                 constraints="Только переданные scenes с этими id. Без дополнительных сцен. Не копируй реплики в detail. "
                             "Не больше 6 слов в detail. Главная мысль в title. Если дано одно число, ставь его в конце detail.",
                 direction=self.brief.get("direction"), fps=self.brief["fps"]))
         for row, graphic, decision in zip(rows, graphic_rows, decisions):
-            row.update(decision, numbers=NUMBER.findall(graphic["source"]))
-        save(dest / "storyboard.json", {"scenes": rows, "seconds": audio["seconds"]})
+            row.update(decision, visual=graphic["visual"], numbers=NUMBER.findall(graphic["source"]))
+        save(dest / "storyboard.json", {"scenes": rows, "seconds": audio["seconds"], "photos": photos})
         words = audio["words"]
         for a, b in zip(words, words[1:]):
             if b["start"] > a["start"]:
@@ -238,6 +255,9 @@ class Narrated(Editorial):
     def edit(self, dest):
         board = read(self.file("board", "storyboard.json"))
         rows = board["scenes"]
+        photos = board.get("photos", self.brief["photos"])
+        for i in range(len(self.brief["photos"])+1, len(photos)+1):
+            shutil.copyfile(self.file("board", f"photo-{i}.png"), dest / f"photo-{i}.png")
         revision = self.brief.get("scene_revision")
         art = {}
         if revision and revision["board"] == self.inputs["board"].name:
@@ -248,12 +268,17 @@ class Narrated(Editorial):
         fresh = [s for s in screen_rows(rows) if s["id"] not in art]
         quantities = {r["id"]: r["numbers"] for r in fresh}
         result = self.propose("edit", fresh, dest,
-                              prepare=lambda result: fit_layouts(result, quantities, len(self.brief["photos"])),
+                              photos=photos, prepare=lambda result: fit_layouts(result, quantities, len(photos)),
                               direction=self.brief.get("edit_direction")
                               or self.brief.get("direction"), revision=revision and revision["note"])
         art.update({v["id"]: v for v in result})
+        changes = []
+        if not revision and not self.brief.get("direction") and not self.brief.get("edit_direction"):
+            changes = direct_products(rows, photos, art)
+        save(dest / "art-review.json", dict(photos=photos, corrections=changes))
         save(dest / "blocks.json", art)
         for scene in rows:
+            scene.pop("visual", None)
             scene.update(art[scene["id"]])
             clean_copy(scene)
             scene["ratios"] = chart(scene["numbers"]) if scene["layout"] == "bars" else []
@@ -261,12 +286,17 @@ class Narrated(Editorial):
                 scene["circle"] = dict(x=540, y=1180, radius=308, stroke=24)
             if scene["layout"] in ("bars", "receipt"):
                 scene["detail"] = ""
-        save(dest / "plan.json", dict(profile="editorial", narrated=True, soundtrack="music",
+        save(dest / "plan.json", dict(profile="editorial", narrated=True, soundtrack="music", photos=photos,
              fps=self.brief["fps"], scenes=rows, durationFrames=rows[-1]["endFrame"],
              timingQuality="measured", audioSeconds=board["seconds"]))
 
     def render(self, dest):
         plan = read(self.file("edit", "plan.json"))
+        if "photos" in plan and not any(self.brief.get(key) for key in ("direction", "edit_direction")):
+            from tools.shot_review import review_shots
+            if self.brief.get("scene_revision"):
+                plan["manualScene"] = self.brief["scene_revision"]["scene"]
+            save(dest / "shot-review.json", review_shots(plan))
         for i, row in enumerate(plan["scenes"]):
             override = self.brief.get("title_overrides", {}).get(row["id"])
             if override:
@@ -284,9 +314,12 @@ class Narrated(Editorial):
                     detail = row["detail"]
             if not row["numbers"] and not re.search(r"подпиш|не |без ", detail, re.I):
                 common = stems(detail) & stems(row["title"])
-                if len(common) >= 2 or len(detail.split()) > 7 or letters(detail) == letters(row["source"]):
+                if (len(common) >= 2 or letters(detail) == letters(row["source"])) and not re.search(
+                        r"\b(?:если|только|почти|трет\w*|полтора)\b", detail, re.I):
                     row["detail"] = ""
-            if row["layout"] == "stat" and detail.casefold() in ("теперь", "итого", "всего"):
+            if row["layout"] == "stat" and detail.casefold() in (
+                "теперь", "итого", "всего", "рядом за", "выбираете за", "стоит", "за"
+            ):
                 row["detail"] = ""
             if not row["photo"] and row["layout"] == "focus" and row["numbers"] == NUMBER.findall(detail) and len(row["numbers"]) == 1:
                 if detail.rstrip(" .!").endswith(row["numbers"][0]):
@@ -314,6 +347,8 @@ class Narrated(Editorial):
                 last["title"] = title.replace("*", "")
         for i in range(1, len(self.brief["photos"]) + 1):
             shutil.copyfile(self.root / f"photo-{i}.png", dest / f"photo-{i}.png")
+        for photo in self.inputs["edit"].glob("photo-*.png"):
+            shutil.copyfile(photo, dest / photo.name)
         save(dest / "plan.json", plan)
         mix_score(plan, self.file("voice", "voiceover.wav"), dest, self.cancelled)
         render(plan, dest / "score.wav", dest, self.cancelled)

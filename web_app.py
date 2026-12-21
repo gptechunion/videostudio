@@ -95,6 +95,7 @@ def settings():
         ready[stage] = bool(roles[stage] and env.get(role["base_url_env"]) and env.get(role["key_env"]))
     return {"ready":ready, "base_url": env.get(model["base_url_env"]) or "",
             "deployment": model.get("deployment") or env.get(model["deployment_env"]) or "",
+              "image_deployment": env.get("VS_IMAGE_DEPLOYMENT") or "",
             "region": env.get("VS_SPEECH_REGION") or "",
             "foundry_configured": bool(env.get(model["key_env"])),
             "speech_configured": bool(env.get("VS_SPEECH_KEY")),
@@ -121,6 +122,11 @@ def update_settings(data):
         raise ValueError("Основная модель задана напрямую в config.yaml")
     new_values = {model["base_url_env"]: endpoint, model["deployment_env"]: deployment,
                   "VS_SPEECH_REGION": region}
+    if "image_deployment" in data:
+        image_model = get("image_deployment")
+        if image_model and not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", image_model):
+            raise ValueError("Проверьте имя развёртывания GPT Image в Azure")
+        new_values["VS_IMAGE_DEPLOYMENT"] = image_model
     for field, key in (("foundry_key", model["key_env"]), ("speech_key", "VS_SPEECH_KEY")):
         value = get(field)
         if value:
@@ -263,7 +269,7 @@ def create_project(data):
         for i, photo in enumerate(photos):
             if not isinstance(photo, dict):
                 raise ValueError("Неизвестный формат фото")
-            label = re.sub(r"[^а-яА-ЯёЁa-zA-Z0-9_-]", "_", strings(photo,"name"))[:45]
+            label = re.sub(r"[^а-яА-ЯёЁa-zA-Z0-9 +=-]", " ", strings(photo,"name"))[:45].strip()
             image = Path(folder) / f"{i+1}-{label}.png"
             image.write_bytes(base64.b64decode(strings(photo,"content"), validate=True))
             args.append("--photo="+str(image))

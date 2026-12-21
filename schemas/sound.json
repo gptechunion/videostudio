@@ -5,6 +5,22 @@
   ],
   "additionalProperties": false,
   "properties": {
+    "vocabulary": {
+      "type":"array", "maxItems":128,
+      "items":{"type":"object","additionalProperties":false,"required":["id","word","reading","scope"],
+        "properties":{"id":{"type":"integer","minimum":0},"word":{"type":"string"},
+          "reading":{"type":"string","maxLength":80},"scope":{"enum":["stable","context"]}}}
+    },
+    "grammar": {
+      "type":"array",
+      "items":{"type":"object","additionalProperties":false,"required":["id","case","gender"],
+        "properties":{"id":{"type":"integer","minimum":0},"case":{"enum":["n","g","d","a","i","p","skip"]},
+          "gender":{"enum":["m","f","n"]},"currency":{"enum":["keep","omit","auto"]}}}
+    },
+    "stresses": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1, "maxLength": 64}
+    },
     "readings": {
       "type": "array",
       "items": {
@@ -25,6 +41,7 @@
         ],
         "additionalProperties": false,
         "properties": {
+          "delivery": {"enum": ["explain", "question", "price", "contrast", "conclusion", "invite"]},
           "text": {
             "type": "string",
             "minLength": 1

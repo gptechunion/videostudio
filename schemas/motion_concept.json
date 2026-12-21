@@ -6,6 +6,10 @@
   ],
   "additionalProperties": false,
   "properties": {
+    "subjects": {
+      "type": "array", "maxItems": 6, "uniqueItems": true,
+      "items": {"type": "string", "minLength": 2, "maxLength": 60}
+    },
     "approach": {
       "type": "string",
       "minLength": 1

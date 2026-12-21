@@ -1,0 +1,8 @@
+{
+  "type":"object","additionalProperties":false,"required":["terms"],
+  "properties":{"terms":{"type":"array","maxItems":512,
+    "items":{"type":"object","additionalProperties":false,"required":["id","word","reading","ipa","scope"],
+      "properties":{"id":{"type":"integer","minimum":0},"word":{"type":"string"},
+        "reading":{"type":"string","maxLength":80},"ipa":{"type":"string","maxLength":100},
+        "scope":{"enum":["stable","context","skip"]}}}}}
+}

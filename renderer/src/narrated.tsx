@@ -153,11 +153,14 @@ function StillLife({s,t,y,size}:{s:Shot;t:number;y:number;size:number}){
   </div>;
 }
 
+// Thousands and the currency form one typographic unit. Shrink to the cell, never wrap digits.
+const amount = (text:string) => text.replace(/\s+/g,'\u00a0');
+
 function Bill({s,t}:{s:Shot;t:number}){
   const total=!!s.bill;
   const {values,labels,pictures}=s.bill||{values:s.numbers,labels:s.labels,pictures:s.motion!.pictures};
   const cues=s.motion!.cues;
-  const starts=values.map((_,i)=>i===0 ? 0 : Math.max(.22,cues[i]-.44));
+  const starts=values.map((_,i)=>i===0 ? 0 : s.carried ? .48 : Math.max(.22,cues[i]-.44));
   const current=starts.filter(start=>start<=t).length-1;
   const sum=total?ease((t-cues[0]+.17)/.3):0;
   // Unroll the paper first. Never let an entering row paint over the barcode.
@@ -179,15 +182,17 @@ function Bill({s,t}:{s:Shot;t:number}){
         return <div key={i} style={{...center,position:'absolute',top:84+i*192,left:30,width:790,height:175,
           borderRadius:29,background:bg,color:textOn(bg)}}>
           {pictures[i] && <Product name={pictures[i]} size={150}/>}
-          <div style={{...center,justifyContent:'flex-start',paddingLeft:12,width:pictures[i]?360:510}}>
-            {copy(labels[i],pictures[i]?345:480,142,55,700)}
+          <div style={{...center,justifyContent:'flex-start',paddingLeft:10,width:pictures[i]?263:413}}>
+            {copy(labels[i],pictures[i]?250:400,142,55,700)}
           </div>
-          <div style={{...center,width:250,opacity:total?1:ease((t-cues[i]+.12)/.24)}}>{copy(value,238,142,72)}</div>
+          <div style={{...center,width:332,justifyContent:'flex-end',opacity:total?1:ease((t-(s.carried?starts[i]:cues[i])+.12)/.24)}}>
+            {copy(amount(value),326,120,72)}
+          </div>
         </div>;
       })}
       {total && <div style={{...center,position:'absolute',left:30,top:89+values.length*192,width:790,height:148,
         justifyContent:'space-between',background:colors[1],padding:'0 38px',opacity:sum}}>
-        {copy('ИТОГО',260,112,63)}{copy(s.numbers[0],440,115,94)}
+        {copy('ИТОГО',260,112,63)}{copy(amount(s.numbers[0]),440,115,94)}
       </div>}
       <div style={{position:'absolute',bottom:43,left:146,width:558,height:65,background:
         'repeating-linear-gradient(90deg,#101010 0 7px,white 7px 12px,#101010 12px 15px,white 15px 20px,#101010 20px 33px,white 33px 39px)'}}/>
@@ -204,7 +209,7 @@ function Bars({s,t}:{s:Shot;t:number}){
         return <div key={i} style={{width:'100%'}}>
           <div style={{...center,justifyContent:'space-between',height:100}}>
             {copy(s.labels[i],540,99,57,600)}
-            <div style={{opacity:a}}>{copy(value,305,99,81)}</div>
+            <div style={{opacity:a}}>{copy(amount(value),365,99,81)}</div>
           </div>
           <div style={{height:53,background:'#eee',borderRadius:14,marginTop:7}}>
             <div style={{background:[colors[1],colors[0],colors[2]][i],width:100*s.ratios[i]*a+'%',height:'100%',borderRadius:14}}/>
@@ -233,7 +238,7 @@ export function narratedScene(s:Shot,time:number,opening=false) {
     {(kind==='hero'||(stat&&art)) && <Ribbon t={lift} top={stat?1395:1160} phase={phase}/>}
     <div style={{...region(418,896,344),opacity:a,transform:'scale('+(.94+.06*a)+')'}}>
       <div style={{position:'relative'}}>
-        {copy(s.title,896,344,146,900,question?paper:'#b6ef43')}
+        {copy(s.title,s.compactTitle?796:896,344,s.compactTitle?122:146,900,question?paper:'#b6ef43')}
         {mark && <div style={{position:'absolute',width:'84%',height:62,top:'100%',left:'8%'}}>
           <Stroke t={t} color={phase===1?colors[2]:colors[0]}/>
         </div>}
@@ -251,7 +256,7 @@ export function narratedScene(s:Shot,time:number,opening=false) {
         </div>}
         <div style={{...region(art?945:1160,818,art?262:365),background:s.accent,color:textOn(s.accent),
           borderRadius:61,opacity:s.oldPrice?ease((t-reveal+.48)/.32):1,transform:'rotate(-3deg) scale('+(1+.06*Math.sin(Math.PI*clamp((t-reveal+.1)/.38)))+')'}}>
-          {copy(s.numbers[0],746,art?232:320,art?204:260)}
+          {copy(amount(s.numbers[0]),746,art?232:320,art?204:260)}
         </div>
         {art && <StillLife s={s} t={t} y={1420} size={604}/>}
         {!art && <div style={region(1160,930,490)}><Stroke color={ink} ring t={t-reveal}/></div>}

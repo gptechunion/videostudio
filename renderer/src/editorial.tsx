@@ -16,6 +16,8 @@ type Scene = {
   ratios: number[];
   icon: string;
   photo: number;
+  compactTitle?: boolean;
+  carried?: boolean;
   motion?: {kind:string;items:string[];cues:number[];pictures:string[];entry:number;phase:number};
   bill?: {labels:string[];values:string[];pictures:string[]};
   oldPrice?: string;

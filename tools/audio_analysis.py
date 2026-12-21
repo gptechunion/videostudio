@@ -6,37 +6,151 @@ import xml.etree.ElementTree as ET
 from studio import STYLE, read
 from tools.script_text import check_copy
 from tools.headings import ground_titles
+from tools.spoken_amounts import THOUSANDS, read_thousands
 from tools.validation import MSTTS, NS, XML_LANG, parse_ssml, schema, validate
 
 
-def make_ssml(text, segments, language, settings, aliases=None):
+def make_ssml(text, segments, language, settings, aliases=None, stresses=(), review=None):
     parts = [item["text"].strip() for item in segments]
     if re.sub(r"\s+", "", "".join(parts)) != re.sub(r"\s+", "", text):
         raise ValueError("Разметка изменила утверждённый текст")
     if " ".join(" ".join(parts).split()) != " ".join(text.split()):
         raise ValueError("Разметка изменила границы слов")
+    if stresses:
+        choices = iter(stresses)
+
+        def mark(match):
+            word = match[0]
+            if key_for(word) not in STRESS:
+                return word
+            marked = next(choices)["reading"]
+            if plain(marked) != key_for(word):
+                raise ValueError("Проверка ударений не совпадает со сценарием")
+            pos = marked.index(ACCENT)
+            return plain(word)[:pos] + ACCENT + plain(word)[pos:]
+
+        parts = [WORD.sub(mark, part) for part in parts]
+        segments = [dict(segment, text=part) for segment, part in zip(segments, parts)]
     root = ET.Element(f"{{{NS}}}speak", {"version": "1.0", XML_LANG: language})
     voice = ET.SubElement(root, "voice", name=settings["name"])
-    # Exact silences replace Azure's default pauses; extra <break> tags would add on top of them.
+    # Exact silences are the baseline. Only deliberate rhetorical beats extend it.
     for kind, key in (("Leading-exact", "intro_ms"), ("Tailing-exact", "outro_ms"),
                       ("Sentenceboundary-exact", "sentence_ms"), ("Comma-exact", "comma_ms")):
         ET.SubElement(voice, f"{{{MSTTS}}}silence", type=kind, value=f"{settings[key]}ms")
-    prosody = ET.SubElement(voice, "prosody", rate=settings["rate"])
-    if language.lower().split("-")[0] == "ru":
-        _stressed(prosody, " ".join(parts), aliases or {})
+    russian = language.lower().split("-")[0] == "ru"
+    if review:
+        review.reset()
+    if russian and settings.get("expressive", True) and re.fullmatch(r"[+-]?\d+%", settings["rate"]):
+        _narrate(voice, segments, settings, aliases or {}, review)
     else:
-        prosody.text = " ".join(parts)
+        prosody = ET.SubElement(voice, "prosody", rate=settings["rate"])
+        if russian:
+            _stressed(prosody, " ".join(" ".join(parts).split()), aliases or {}, review)
+        else:
+            prosody.text = " ".join(parts)
     result = ET.tostring(root, encoding="unicode")
-    parse_ssml(result)
+    if parse_ssml(result) != " ".join((plain(text) if russian else text).split()):
+        raise ValueError("Разметка изменила утверждённый текст")
     return result
+
+
+# Relative rate, pitch and absolute Azure volume. Leave headroom for emphasis.
+DELIVERY = {
+    "opening": (-2, 2, 96), "question": (-4, 3, 96), "yes_no": (-5, 4, 96),
+    "explain": (0, 0, 90), "price": (-5, 0, 92), "answer": (-2, -1, 88),
+    "contrast": (-3, 1, 98), "conclusion": (-6, -2, 91), "invite": (-3, 2, 95),
+    "total": (-6, -1, 97), "list": (-2, 1, 89),
+}
+
+
+def _delivery(sentence, hint, opening, closing, after_question):
+    text = plain(sentence).casefold().strip(' «„"—')
+    if re.search(r'\?[!?…»”".]*$', text):
+        return "question" if re.match(
+            r"(?:(?:а|и|так|ну|но|тогда|вот|за|с|от|на|в|при|по|для|из|до)\s+)*"
+            r"(?:зачем|почему|когда|куда|где|откуда|сколько|как\w*|чем|что|кто|чего|кого|каков\w*)\b", text
+        ) else "yes_no"
+    if re.match(r"(?:а |и )?(?:подпиш|подписывай|поставьте лайк|расскажите в комментариях)", text):
+        return "invite"
+    if closing and not opening and len(sentence.split()) >= 3:
+        return "conclusion"
+    if hint == "contrast" or re.search(r",\s+(?:а|но|зато|однако)\b", text):
+        return "contrast"
+    if re.search(r"[$€₽%£]|\b(?:рубл\w*|доллар\w*|евро|процент\w*|сум(?:а|ов)?)\b", text):
+        if re.search(r"\b(?:итого|в чеке|обошлись|на кассе вы платите|сэкономили|в итоге)\b", text):
+            return "total"
+        return "price"
+    if hint in ("conclusion", "invite"):
+        return hint
+    if opening:
+        return "opening"
+    if after_question:
+        return "answer"
+    if re.search(r"(?:^|,\s+)(?:но|однако|зато|на самом деле|а вот|а вы)\b", text):
+        return "contrast"
+    return "explain"
+
+
+def _narrate(voice, segments, settings, aliases, review=None):
+    # The model can split at commas. Never reset the voice in the middle of a clause.
+    parts = [" ".join(segment["text"].split()) for segment in segments]
+    text = " ".join(parts)
+    hints, offset = {}, 0
+    for segment, part in zip(segments, parts):
+        hints[offset] = segment.get("delivery")
+        offset += len(part) + 1
+    sentences = re.split(r'(?<=[.!?…])\s+|(?<=[!?…][»”"])\s+', text)
+    previous, offset = None, 0
+    for i, sentence in enumerate(sentences):
+        question = previous in ("question", "yes_no")
+        mode = _delivery(sentence, hints.get(offset), i == 0, i == len(sentences)-1, question)
+        if previous == "price" and mode == "price" and len(sentence.split()) <= 7:
+            mode = "list"
+        if i and settings["sentence_ms"]:
+            extra = 105 if mode in ("contrast", "conclusion", "invite", "total") else 0
+            if question:
+                extra = 350 if i == 1 else 190
+            if extra:
+                ET.SubElement(voice, "break", time=f"{extra}ms")
+        delta, pitch, volume = DELIVERY[mode]
+        hook = i == 0 and mode in ("question", "yes_no")
+        if hook:
+            delta, pitch, volume = -9, 4, 100
+        elif mode == previous == "explain" and len(sentence.split()) >= 8:
+            delta, pitch, volume = -2, 1, 93
+        rate = max(-50, min(100, int(settings["rate"][:-1]) + delta))
+        span = ET.SubElement(voice, "prosody", rate=f"{rate:+d}%", pitch=f"{pitch:+d}%", volume=str(volume))
+        if len(sentence.split()) >= 4:
+            # A wh-question stresses its opening. A yes/no question peaks later.
+            contour = {
+                "question": "(0%,+1%) (20%,+10%) (55%,-2%) (84%,+4%) (100%,-3%)",
+                "yes_no": "(0%,+0%) (42%,-3%) (76%,+13%) (92%,+9%) (100%,+3%)",
+                "opening": "(0%,+2%) (35%,+6%) (100%,-2%)",
+                "price": "(0%,+1%) (55%,+3%) (85%,+5%) (100%,-2%)",
+                "explain": "(0%,+0%) (35%,+3%) (78%,+1%) (100%,-2%)",
+                "contrast": "(0%,+1%) (40%,-4%) (63%,+8%) (100%,-3%)",
+                "conclusion": "(0%,+3%) (65%,+0%) (100%,-4%)",
+            }.get(mode)
+            if hook:
+                contour = "(0%,+4%) (28%,+16%) (60%,-4%) (79%,+2%) (95%,+19%) (100%,+10%)"
+            if contour:
+                span.set("contour", contour)
+        _stressed(span, sentence, aliases, review)
+        if i + 1 < len(sentences):
+            span.tail = " "
+        offset += len(sentence) + 1
+        previous = mode
 
 
 ACCENT = "́"
 # Homographs the voice misreads. Key: the word without stress; value: IPA per stressed spelling, default first.
 # «сто́ит» (costs, is worth) is the usual meaning in our scripts; «стои́т» (stands) must be marked by the author.
+# DmitryNeural: place the stress marker immediately before the vowel.
 STRESS = {
+    "замок": {"за́мок": "zˈamək", "замо́к": "zʌmˈɔk"},
+    "предложите": {"предложи́те": "prʲɪdlʌʒˈɨtʲɪ", "предло́жите": "prʲɪdlˈɔʒɨtʲɪ"},
     "маржа": {"маржа́": "mərˈʒa", "ма́ржа": "ˈmarʒə"},
-    "стоит": {"сто́ит": "ˈstoɪt", "стои́т": "stɐˈit"},
+    "стоит": {"сто́ит": "ˈstoɪt", "стои́т": "stɐˈjit"},
     "стоят": {"сто́ят": "ˈstojət", "стоя́т": "stɐˈjat"},
     "цены": {"це́ны": "ˈt͡sɛnɨ", "цены́": "t͡sɨˈnɨ"},
 }
@@ -45,6 +159,19 @@ BRANDS = {
     "макдональдс": "mɐkˈdonəlʲt͡s", "sephora": "sʲɪˈforə",
 }
 WORD = re.compile(r"[\ẃ]+(?:['’ʼ‘-][\ẃ]+)*")
+# DmitryNeural reads кроссо́вки correctly as ordinary text. Forced IPA distorts it.
+NATURAL_RU = {"бариста", "капучино", "круассан", "кроссовки", "кроссовок", "кроссовкам", "кроссовками", "кроссовках",
+              "кроссовка", "кроссовку", "кроссовкой", "кроссовке", "кроссовком"}
+LOANWORDS = {
+    "cashback": "кэш бэк", "cash-back": "кэш бэк",
+    **{first + sep + second + ending: "кэш бэк" + ending
+       for first in ("кеш", "кэш") for sep in ("", "-") for second in ("бек", "бэк")
+       for ending in ("", "а", "у", "ом", "е", "и", "ов", "ам", "ами", "ах")},
+    "кросс-селлинг": "кросс сэлинг", "кросс-селинг": "кросс сэлинг",
+    "кроссселлинг": "кросс сэлинг", "cross-selling": "кросс сэлинг",
+    "апселлинг": "ап сэлинг", "апселинг": "ап сэлинг", "upselling": "ап сэлинг",
+}
+SPEECH_TOKEN = re.compile(THOUSANDS.pattern + r"|" + WORD.pattern, re.I)
 
 
 def key_for(word):
@@ -54,7 +181,7 @@ def key_for(word):
 def foreign_names(text):
     return sorted({m[0] for m in WORD.finditer(text)
                    if re.fullmatch(r"[a-zA-Z][a-zA-Z'’ʼ‘-]+", m[0])
-                   and key_for(m[0]) not in BRANDS})
+                   and key_for(m[0]) not in BRANDS and key_for(m[0]) not in LOANWORDS})
 
 
 def russian_readings(names, result):
@@ -87,16 +214,69 @@ def plain(text):
     return text.replace(ACCENT, "")
 
 
-def _stressed(parent, text, aliases):
+def stress_checks(text):
+    """One decision per occurrence, including repeated homographs in different contexts."""
+    checks = []
+    for match in WORD.finditer(text):
+        key = key_for(match[0])
+        if key not in STRESS:
+            continue
+        variants = list(STRESS[key])
+        prefix = plain(text[max(0, match.start()-64):match.start()]).casefold()
+        suffix = plain(text[match.end():match.end()+64]).casefold()
+        if match[0].casefold() in variants:
+            variants = [match[0].casefold()]
+        elif key == "маржа":
+            variants = ["маржа́"]
+        elif key == "замок" and re.search(r"\b(?:дверной|навесной|кодовый|врезной|на двери висит)\s+$", prefix):
+            variants = ["замо́к"]
+        elif key == "замок" and re.search(r"\b(?:средневековый|рыцарский|на холме стоит(?: старинный)?)\s+$", prefix):
+            variants = ["за́мок"]
+        elif key == "предложите" and not re.match(r"\s+ли\b", suffix) and (
+                re.search(r":\s*$", prefix) or
+                re.search(r"\b(?:позвоните|спросите|уточните|подойдите|объясните|покажите)\b[^.!?;]{0,40}\bи\s+$", prefix)):
+            variants = ["предложи́те"]
+        elif key == "цены" and (GENITIVE_PRICE.search(prefix) or re.match(r"\s+(?:нет|не было)\b", suffix)):
+            variants = ["цены́"]
+        elif key == "цены" and re.match(r"\s+(?:растут|выросли|упали|снизились|повысились|меняются)\b", suffix):
+            variants = ["це́ны"]
+        checks.append(dict(word=match[0], before=prefix, after=suffix, options=variants))
+    return checks
+
+
+def reviewed_stresses(checks, result):
+    from jsonschema import ValidationError
+    selected = result.get("stresses", [])
+    if len(selected) != len(checks):
+        raise ValidationError(f"Верни в stresses ровно {len(checks)} ударений в порядке stress_checks")
+    review = []
+    for check, reading in zip(checks, selected):
+        if reading.casefold() not in check["options"]:
+            raise ValidationError(f"Для {check['word']} выбери один из вариантов {check['options']}")
+        review.append(dict(word=check["word"], reading=reading.casefold()))
+    return review
+
+
+def _stressed(parent, text, aliases, review=None):
     """Fill an SSML element with text, reading listed homographs with the stress the author meant."""
     last, pos = None, 0
-    for match in WORD.finditer(text):
+    tokens = review.tokens(text) if review else ((m, None) for m in SPEECH_TOKEN.finditer(text))
+    for match, decision in tokens:
         word = match[0]
         key = key_for(word)
+        if key in NATURAL_RU:
+            continue
+        alias = (read_thousands(word, text[:match.start()]) if not review and match[1]
+                 else LOANWORDS.get(key) or aliases.get(key))
         variants = STRESS.get(key)
+        if decision and key not in LOANWORDS:
+            if decision.get("ipa"):
+                variants = {key: decision["ipa"]}
+            else:
+                alias = decision["reading"]
         if key in BRANDS:
             variants = {key: BRANDS[key]}
-        if not variants and key not in aliases:
+        if not variants and not alias:
             continue
         marked = word.casefold()
         if marked == "цены":
@@ -118,7 +298,7 @@ def _stressed(parent, text, aliases):
             ipa = variants.get(marked) or next(iter(variants.values()))
             last = ET.SubElement(parent, "phoneme", alphabet="ipa", ph=ipa)
         else:
-            last = ET.SubElement(parent, "sub", alias=aliases[key])
+            last = ET.SubElement(parent, "sub", alias=alias)
         last.text = plain(word)
         pos = match.end()
     rest = plain(text[pos:])
@@ -185,6 +365,62 @@ def pad_wav(src, dest, seconds):
     with wave.open(str(dest), "wb") as out:
         out.setparams(params)
         out.writeframes(silence + frames)
+
+
+def restore_aliases(words, ssml):
+    """Map spoken aliases back to the approved spelling for captions and timed prices."""
+    words = list(words)
+    cursor = 0
+    for tag in ET.fromstring(ssml).iter(f"{{{NS}}}sub"):
+        original = tag.text or ""
+        alias = tag.get("alias", "").casefold().split()
+        if not original or not alias:
+            continue
+        for start in range(cursor, len(words)):
+            end = start + len(alias)
+            if [w["text"].casefold() for w in words[start:end]] != alias:
+                continue
+            # Azure can include the SSML attribute terminator and digits in the currency event.
+            if end < len(words):
+                following = words[end]["text"]
+                prefix = '">' + original
+                if following.startswith(prefix):
+                    rest = following[len(prefix):].strip()
+                    if rest:
+                        words[end] = {**words[end], "text": rest}
+                    else:
+                        end += 1
+            words[start:end] = [dict(text=original, start=words[start]["start"], end=words[end-1]["end"])]
+            cursor = start + 1
+            break
+    return words
+
+
+def synthesis_times(words, ssml):
+    """Repair a duplicated Leading-exact offset in Azure's first utterance."""
+    voice = ET.fromstring(ssml).find(f"{{{NS}}}voice")
+    lead = voice.find(f"{{{MSTTS}}}silence[@type='Leading-exact']")
+    if lead is None or not words:
+        return words
+    pause = _seconds(lead.get("value"))
+    if pause <= 0 or abs(words[0]["start"] - 2 * pause) > .001:
+        return words
+    first = re.split(r"(?<=[.!?…])\s+", "".join(voice.itertext()).strip(), 1)[0]
+    # A multiword <sub> (e.g. 32 000 сум) can be represented by one measured event.
+    target = _norm(first)
+    n, actual = 0, ""
+    while len(actual) < len(target) and n < len(words):
+        actual += _norm(words[n]["text"])
+        n += 1
+    if not n or n >= len(words) or actual != target:
+        return words
+    if words[n-1]["end"] <= words[n]["start"]:
+        return words
+    shifted = [{**w, "start": w["start"] - pause, "end": w["end"] - pause}
+               for w in words[:n]] + words[n:]
+    # The SDK sometimes reports the same sentence end for several words.
+    return [{**w, "end": min(w["end"], following["start"])}
+            for w, following in zip(shifted, shifted[1:])] + shifted[-1:]
 
 
 def analysis(words, info):

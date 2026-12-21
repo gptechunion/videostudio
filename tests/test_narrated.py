@@ -18,6 +18,16 @@ from tools.render import check_title_zone
 from tools.soundtrack import mix_score
 
 TEXT = "Нужен подарок? До подарка осталось $12."
+
+
+class ShortPriceCuts(unittest.TestCase):
+    def test_spoken_prices_keep_separate_photos(self):
+        text = "Оранжевая стоит триста рублей. Салатовая стоит сто рублей. Всего четыреста рублей."
+        words = [dict(text=w, start=i * .35) for i, w in enumerate(text.split())]
+        rows = spoken_beats(text, dict(words=words, seconds=5), 24)
+        self.assertEqual([r["source"] for r in rows], [s + "." for s in text[:-1].split(". ")])
+
+
 HEADER = "Сценарий «Как Sephora печатает деньги из воздуха» Продолжительность — около 35 секунд."
 WORDS = [dict(text=w, start=t, end=t+.3) for w, t in
          zip(("Нужен", "подарок", "До", "подарка", "осталось", "12"), (.2, .9, 2.25, 2.6, 3., 3.5))]
