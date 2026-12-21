@@ -50,6 +50,10 @@ def read_thousands(number, prefix):
         unit = "тысячи" if 2 <= tail <= 4 else "тысяч"
     return " ".join([*parts, unit])
 
+_DIGIT_PRICE = re.compile(
+    r"(?<![\w$€₽£.,])(?P<n>(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d+)?)"
+    r"\s+(?P<unit>доллар(?:а|ов)?|евро|рубль|рубля|рублей)\b", re.I)
+
 _AMOUNT = re.compile(
     rf"\b(?P<number>{_WORD}(?:\s+{_WORD})*)\s+"
     r"(?P<unit>процент(?:а|ов)?|доллар(?:а|ов)?|рубль|рубля|рублей|евро)\b", re.I)
@@ -86,7 +90,13 @@ def screen_amounts(text, previous=()):
             return f"{n} ₽"
         return ("€" if unit == "евро" else "$") + str(n)
 
-    result = _AMOUNT.sub(convert, text)
+    def price(match):
+        n, unit = match["n"], match["unit"].casefold()
+        if unit.startswith("руб"):
+            return n + " ₽"
+        return ("€" if unit == "евро" else "$") + n
+
+    result = _DIGIT_PRICE.sub(price, _AMOUNT.sub(convert, text))
     # Resolve "не хватает всего трёх" only directly after a single explicit price.
     if len(previous) == 1 and (gap := _GAP.search(result)):
         price = re.fullmatch(r"([$€])\d+(?:[.,]\d+)?", previous[0])

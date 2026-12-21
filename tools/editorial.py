@@ -164,7 +164,7 @@ def verify(result, rows, stage, photos):
             check_copy(item["title"], item["detail"])
             if (
                 not item["title"].strip()
-                or NUMBER.findall(item["title"] + " " + item["detail"]) != nums
+                or NUMBER.findall(item["title"]) + NUMBER.findall(item["detail"]) != nums
             ):
                 raise ValidationError(
                     f"{row['id']} Нужен заголовок и все исходные числа с единицами по порядку {nums}"

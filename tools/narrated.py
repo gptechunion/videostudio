@@ -101,7 +101,7 @@ def screen_rows(rows):
     for row in rows:
         source = screen_amounts(row["source"], previous)
         previous = NUMBER.findall(source)
-        yield dict(row, source=source)
+        yield dict(row, source=source, numbers=previous)
 
 
 def validate_titles(result, rows):
@@ -120,7 +120,17 @@ def validate_titles(result, rows):
             title, detail = "Подарок", "При покупке от " + nums[0]
         if not title or len(title.split()) > 6 or title.casefold() in {"пример","итог","предложение","хук","сценарий"}:
             raise ValidationError(f"{row['id']} Назови предмет коротко, до шести слов")
-        actual = NUMBER.findall(title+" "+detail)
+        # An exact single price is rendered by the studio. A model may have
+        # repeated the comparison price from visual notes in its proposed detail.
+        if (len(nums) == 1 and not NUMBER.search(title)
+                and re.fullmatch(r"[$€]\d[\d .,]*|\d[\d .,]* (?:сум|₽)", nums[0])
+                and re.search(r"\bза\s+" + re.escape(nums[0]) + r"(?!\d)", row["source"], re.I)
+                and not re.search(r"\b(?:почти|около|от|до|не|только|если|всего|вместо|примерно)\b",
+                                  row["source"], re.I)
+                and len(NUMBER.findall(detail)) > 1 and nums[0] in NUMBER.findall(detail)):
+            detail = nums[0]
+        # A new field is never a unit suffix ("10" + "С приятным чувством").
+        actual = NUMBER.findall(title) + NUMBER.findall(detail)
         if actual != nums:
             expected = ", ".join(nums) if nums else "без цифр"
             raise ValidationError(f"{row['id']} Числа в титрах должны совпадать со сценарием. "
@@ -241,6 +251,8 @@ class Narrated(Editorial):
                 check=lambda result: validate_titles(result, batch), trace=dest / f"part-{i//6+1}",
                 approach=concept["approach"], photos=photos, language=self.brief["language"],
                 constraints="Только переданные scenes с этими id. Без дополнительных сцен. Не копируй реплики в detail. "
+                            "В каждой сцене используй ровно её numbers по порядку. Цены из visual и prior не переноси. "
+                            "Для одной точной цены без оговорок дай заголовок без цифр, а в detail только цену. "
                             "Не больше 6 слов в detail. Главная мысль в title. Если дано одно число, ставь его в конце detail.",
                 direction=self.brief.get("direction"), fps=self.brief["fps"]))
         for row, graphic, decision in zip(rows, graphic_rows, decisions):

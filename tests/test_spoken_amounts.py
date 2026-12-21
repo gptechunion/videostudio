@@ -30,6 +30,36 @@ class ScreenAmountsTest(unittest.TestCase):
             self.assertFalse(NUMBER.search(row["detail"]))
         self.assertEqual(checked[-1]["detail"], "Почти на")
 
+    def test_only_the_current_anchor_price_is_shown(self):
+        rows = list(screen_rows([
+            dict(id="s10", source="Первая цена — 25 долларов."),
+            dict(id="s11", source="На её фоне товар за 10 долларов перестаёт быть дорогим."),
+        ]))
+        self.assertEqual([r["numbers"] for r in rows], [["$25"], ["$10"]])
+        for detail in ("На фоне $25 товар за $10", "На фоне 25 долларов товар за 10 долларов"):
+            result = {"scenes": [dict(id="s10", title="Точка отсчёта", detail="$25"),
+                                 dict(id="s11", title="Выгодная покупка", detail=detail)]}
+            self.assertEqual(validate_titles(result, rows)[1]["detail"], "$10")
+        for detail in ("$25", "€10", "$100"):
+            with self.assertRaises(ValidationError):
+                validate_titles({"scenes": [dict(id="s11", title="Покупка", detail=detail)]}, rows[1:])
+
+    def test_title_number_does_not_absorb_first_word_of_detail(self):
+        rows = [dict(id="s16", source="Большинство выберет вариант за 10.")]
+        entry = dict(id="s16", title="Большинство выберет за 10", detail="С приятным чувством экономии.")
+        self.assertEqual(validate_titles({"scenes": [entry]}, rows)[0], entry)
+        self.assertEqual(NUMBER.findall("Пауза 10 с"), ["10 с"])
+        with self.assertRaises(ValidationError):
+            validate_titles({"scenes": [dict(entry, title="Пауза 10 с")]}, rows)
+
+    def test_real_comparisons_and_conditions_stay_intact(self):
+        rows = list(screen_rows([dict(id="s01", source="Было 25 долларов, стало 10 долларов.")]))
+        entry = dict(id="s01", title="Новая цена", detail="Было $25, стало $10")
+        self.assertEqual(validate_titles({"scenes": [entry]}, rows)[0]["detail"], "Было $25, стало $10")
+        with self.assertRaises(ValidationError):
+            validate_titles({"scenes": [dict(entry, detail="Было $10, стало $25")]}, rows)
+        self.assertEqual(screen_amounts("10 000 долларов и 20,50 евро"), "$10 000 и €20,50")
+
     def test_invalid_values_and_missing_qualification(self):
         screen = list(screen_rows([dict(id="s07", source="Рост почти на сорок три процента.")]))
         for detail in ("Почти на 34%", "На 43%", "Почти на $43", "Почти на 43", "Почти на 43% и 5%"):
